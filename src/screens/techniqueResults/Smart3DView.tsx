@@ -1454,16 +1454,35 @@ export function Smart3DView({
               <View style={[styles.framePassFill, { width: `${Math.round(framePass * 100)}%` }]} />
             </View>
           ) : null}
+          {/*
+            Stock local figure while the orbit/still are not on screen.
+            Real Android phones often fail the remote still (`<Image uri>`) or sit in
+            "preparing" with a blank stage; emulator/iOS hid that. body.webp is bundled,
+            so it always paints.
+          */}
+          {solo && !reveal && !showStill ? (
+            <Image
+              source={BODY}
+              resizeMode="contain"
+              pointerEvents="none"
+              style={StyleSheet.absoluteFillObject}
+              testID="smart3d-stock-body"
+            />
+          ) : null}
           {/* Player / Ideal Form with no orbit to show: the contact still, whole and unscaled. */}
           {showStill && stillUri ? (
-            <Image
+            <FrameImage
               source={{ uri: stillUri }}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory-disk"
               style={StyleSheet.absoluteFillObject}
               testID="smart3d-still"
               onLoad={(e) => {
-                const { width, height } = e.nativeEvent.source
+                const src = e?.source
+                const width = typeof src?.width === 'number' ? src.width : 0
+                const height = typeof src?.height === 'number' ? src.height : 0
                 if (width > 0 && height > 0) setStillSize({ uri: stillUri, w: width, h: height })
+                else setStillSize({ uri: stillUri, w: 1024, h: 1024 })
               }}
               onError={() => {
                 if (__DEV__) console.warn('[smart3d] still image failed', stillUri.slice(0, 120))

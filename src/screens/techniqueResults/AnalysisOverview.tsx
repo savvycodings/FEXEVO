@@ -4,7 +4,14 @@ import { FullscreenSafeArea } from '../../components/FullscreenSafeArea'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { LinearGradient } from 'expo-linear-gradient'
-import { Video, ResizeMode, type AVPlaybackStatus } from 'expo-av'
+import {
+  Audio,
+  InterruptionModeAndroid,
+  InterruptionModeIOS,
+  Video,
+  ResizeMode,
+  type AVPlaybackStatus,
+} from 'expo-av'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Svg, {
   Circle,
@@ -428,7 +435,7 @@ function AnalysisFullscreen({
     return computeOverlayJointAngles(getPx, pose.landmarks)
   }, [pose, natural, box])
 
-  function hold(ms: number, play: boolean) {
+  async function hold(ms: number, play: boolean) {
     const video = ref.current
     if (!video) return
     const at = duration > 0 ? Math.min(Math.max(0, ms), Math.max(0, duration - 40)) : Math.max(0, ms)
@@ -438,14 +445,30 @@ function AnalysisFullscreen({
     anchor.current = { pos: next, at: Date.now(), playing: play }
     setPlaying(play)
     setPosition(next)
-    void video
-      .setStatusAsync({
-        shouldPlay: play,
-        positionMillis: next,
-        seekMillisToleranceBefore: SEEK.toleranceMillisBefore,
-        seekMillisToleranceAfter: SEEK.toleranceMillisAfter,
-      })
-      .catch(() => {})
+    try {
+      const status = await video.getStatusAsync()
+      if (!status.isLoaded) {
+        if (play) await video.playAsync()
+        return
+      }
+      if (!play) {
+        await video.pauseAsync()
+        return
+      }
+      // Seeking to "here" on every play hangs ExoPlayer on real Android phones.
+      if (restart) {
+        await video.setStatusAsync({
+          shouldPlay: true,
+          positionMillis: 0,
+          seekMillisToleranceBefore: SEEK.toleranceMillisBefore,
+          seekMillisToleranceAfter: SEEK.toleranceMillisAfter,
+        })
+      } else {
+        await video.playAsync()
+      }
+    } catch {
+      // Mid-load taps can throw; next press retries.
+    }
   }
 
   return (
@@ -510,7 +533,7 @@ function AnalysisFullscreen({
         <View style={styles.fullControls}>
           <Pressable
             accessibilityRole="button"
-            onPress={() => hold(position, !playing)}
+            onPress={() => void hold(position, !playing)}
             style={styles.play}
           >
             <Ionicons name={playing ? 'pause' : 'play'} size={18} color="#FFFFFF" style={playing ? undefined : styles.playIcon} />
@@ -557,6 +580,7 @@ export function AnalysisOverview({
   const ctaIconSz = 18
   const videoRef = useRef<Video>(null)
   const naturalFromPlayerRef = useRef(false)
+  const playBusyRef = useRef(false)
   const [frameW, setFrameW] = useState(0)
   const [trackW, setTrackW] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -588,8 +612,22 @@ export function AnalysisOverview({
     setPlaying(false)
     setPosition(0)
     setDuration(0)
+    playBusyRef.current = false
     anchor.current = { pos: 0, at: 0, rate: 1, playing: false }
   }, [videoKey])
+
+  // Real Android phones refuse unmuted play until the OS audio session is configured.
+  useEffect(() => {
+    void Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: false,
+      shouldDuckAndroid: true,
+      playThroughEarpieceAndroid: false,
+      interruptionModeIOS: InterruptionModeIOS.DuckOthers,
+      interruptionModeAndroid: InterruptionModeAndroid.DuckOthers,
+    }).catch(() => {})
+  }, [])
 
   // Android sometimes skips onReadyForDisplay — pull naturalSize from the player after a short wait.
   useEffect(() => {
@@ -631,16 +669,19 @@ export function AnalysisOverview({
       naturalSize?: { width: number; height: number; orientation?: 'portrait' | 'landscape' }
     }
     if (ext.naturalSize) applyNaturalSize(ext.naturalSize)
+    // ExoPlayer reports isPlaying=false while buffering after play; treat shouldPlay as live
+    // so the button and skeleton clock don't flip back to paused on real phones.
+    const live = status.isPlaying || (Boolean(status.shouldPlay) && Boolean(status.isBuffering))
     anchor.current = {
       pos: status.positionMillis,
       at: Date.now(),
       rate: status.rate ?? 1,
-      playing: status.isPlaying,
+      playing: live,
     }
     setDuration(status.durationMillis ?? 0)
     // While playing the RAF clock owns position. Writing every status tick snaps the skeleton
     // backward whenever the decoder lags the wall clock (jitter on emulator / mid devices).
-    if (status.isPlaying) {
+    if (live) {
       setPlaying(true)
     } else {
       setPlaying(false)
@@ -709,30 +750,46 @@ export function AnalysisOverview({
     return computeOverlayJointAngles(getPx, pose.landmarks)
   }, [pose, overlayNatural, frameW, overviewH])
 
-  function togglePlay() {
+  async function togglePlay() {
     const video = videoRef.current
-    if (!video) return
+    if (!video || playBusyRef.current) return
+    playBusyRef.current = true
     // The frame clock can run a little past the clip. Seeking there makes the next play do nothing.
-    const wantPlay = !anchor.current.playing
+    const wantPlay = !playing
     const at = duration > 0 ? Math.min(Math.max(0, position), Math.max(0, duration - 40)) : Math.max(0, position)
     const restart = wantPlay && duration > 0 && at >= duration - 120
     const next = restart ? 0 : at
     anchor.current = { ...anchor.current, playing: wantPlay, pos: next, at: Date.now() }
     setPlaying(wantPlay)
     setPosition(next)
-    // One status call — chained getStatus/setPosition/playAsync with zero seek tolerance
-    // hangs ExoPlayer on real phones so the button looks dead.
-    void video
-      .setStatusAsync({
-        shouldPlay: wantPlay,
-        positionMillis: next,
-        seekMillisToleranceBefore: SEEK.toleranceMillisBefore,
-        seekMillisToleranceAfter: SEEK.toleranceMillisAfter,
-      })
-      .catch(() => {
-        anchor.current = { ...anchor.current, playing: false, at: Date.now() }
-        setPlaying(false)
-      })
+    try {
+      const status = await video.getStatusAsync()
+      if (!status.isLoaded) {
+        if (wantPlay) await video.playAsync()
+        return
+      }
+      if (!wantPlay) {
+        await video.pauseAsync()
+        return
+      }
+      // Real Android ExoPlayer: seeking to the current frame on every Play hangs / no-ops.
+      // Only seek when restarting from the end; otherwise just play.
+      if (restart) {
+        await video.setStatusAsync({
+          shouldPlay: true,
+          positionMillis: 0,
+          seekMillisToleranceBefore: SEEK.toleranceMillisBefore,
+          seekMillisToleranceAfter: SEEK.toleranceMillisAfter,
+        })
+      } else {
+        await video.playAsync()
+      }
+    } catch {
+      anchor.current = { ...anchor.current, playing: false, at: Date.now() }
+      setPlaying(false)
+    } finally {
+      playBusyRef.current = false
+    }
   }
 
   const msAt = useCallback(
@@ -880,7 +937,7 @@ export function AnalysisOverview({
             <View style={styles.controls}>
               <Pressable
                 style={styles.play}
-                onPress={togglePlay}
+                onPress={() => void togglePlay()}
                 accessibilityRole="button"
                 testID="analysis-video-play"
               >
