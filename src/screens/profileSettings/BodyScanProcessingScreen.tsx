@@ -1,9 +1,10 @@
-import React, { useContext } from "react";
-import { Image, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import { Animated, Easing, Image, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTranslation } from "react-i18next";
 import { ThemeContext } from "../../context";
 import { ProfileHubTitleBar } from "./ProfileHubParts";
+import type { ScanCaptureStep } from "./BodyScanCaptureFlow";
 
 const PROCESSING_HERO = require("../../../assets/bodyscan/processing-hero.png");
 const CHECKLIST_TICK = require("../../../assets/bodyscan/checklist-tick.png");
@@ -12,7 +13,8 @@ const HERO_FRAME_W = 360;
 const HERO_FRAME_H = 426;
 /** Source art is taller; pin to top so the wireframe fills the 360×426 frame. */
 const HERO_SRC_H = 561;
-const PROGRESS = 0.85;
+/** Mock processing duration before opening model view. */
+const PROGRESS_MS = 3800;
 
 const TIP_KEYS = [
   "scanProcessingTipImages",
@@ -22,15 +24,80 @@ const TIP_KEYS = [
   "scanProcessingTipAccuracy",
 ] as const;
 
-/** Static Processing UI — AI analysis mock after photos + video. */
-export function BodyScanProcessingScreen({ onBack }: { onBack: () => void }) {
+export type BodyScanUploadPackage = {
+  photos: Partial<Record<ScanCaptureStep, string | null>>;
+  videoUri: string | null;
+};
+
+/** Processing UI — animates 0→100%, then advances to model view (UI-only for now). */
+export function BodyScanProcessingScreen({
+  onBack,
+  onContinue,
+  scanAssets,
+}: {
+  onBack: () => void;
+  onContinue?: () => void;
+  /** Four reference photos + 360° video ready for a future AI upload. */
+  scanAssets?: BodyScanUploadPackage | null;
+}) {
   const { t } = useTranslation();
   const { theme } = useContext(ThemeContext);
   const windowDims = useWindowDimensions();
   const heroW = Math.min(HERO_FRAME_W, Math.max(1, windowDims.width - 40));
   const heroH = Math.round((heroW * HERO_FRAME_H) / HERO_FRAME_W);
   const heroImgH = Math.round((heroW * HERO_SRC_H) / HERO_FRAME_W);
-  const percentLabel = `${Math.round(PROGRESS * 100)}%`;
+  const progressAnim = useRef(new Animated.Value(0)).current;
+  const [percentLabel, setPercentLabel] = useState("0%");
+  const continued = useRef(false);
+  const onContinueRef = useRef(onContinue);
+  onContinueRef.current = onContinue;
+
+  useEffect(() => {
+    if (scanAssets) {
+      console.log("[BodyScan] processing assets", {
+        photos: Object.fromEntries(
+          Object.entries(scanAssets.photos).map(([k, v]) => [k, v ? "set" : null])
+        ),
+        hasVideo: Boolean(scanAssets.videoUri),
+      });
+    }
+  }, [scanAssets]);
+
+  useEffect(() => {
+    continued.current = false;
+    progressAnim.setValue(0);
+    setPercentLabel("0%");
+
+    const id = progressAnim.addListener(({ value }) => {
+      setPercentLabel(`${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`);
+    });
+
+    const anim = Animated.timing(progressAnim, {
+      toValue: 1,
+      duration: PROGRESS_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+
+    anim.start(({ finished }) => {
+      if (!finished || continued.current) return;
+      continued.current = true;
+      setPercentLabel("100%");
+      onContinueRef.current?.();
+    });
+
+    return () => {
+      anim.stop();
+      progressAnim.removeListener(id);
+    };
+    // Mount once per visit to this screen.
+  }, [progressAnim]);
+
+  const fillWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+    extrapolate: "clamp",
+  });
 
   return (
     <View style={st.screen} testID="scan-processing-screen">
@@ -60,7 +127,7 @@ export function BodyScanProcessingScreen({ onBack }: { onBack: () => void }) {
 
         <View style={st.progressRow} testID="scan-processing-progress">
           <View style={st.progressTrack}>
-            <View style={[st.progressFill, { width: `${PROGRESS * 100}%` }]} />
+            <Animated.View style={[st.progressFill, { width: fillWidth }]} />
           </View>
           <Text allowFontScaling={false} style={[st.progressLabel, { fontFamily: theme.semiBoldFont }]}>
             {percentLabel}

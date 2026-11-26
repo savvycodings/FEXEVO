@@ -20,6 +20,11 @@ type Props<K> = {
   /** Shorter track / pill padding — same width and type size, less height. */
   dense?: boolean
   /**
+   * Nested under a full-width pill row: slightly narrower + shorter, centered
+   * (upside-down triangle under Manual / 3D Scan, etc.).
+   */
+  nested?: boolean
+  /**
    * `flat`: solid #041641 track + #07256D border (Profile hub).
    * Default keeps the progress-card gradient track.
    */
@@ -38,6 +43,7 @@ export function SegmentedPills<K extends string | number>({
   activeFontFamily,
   size = 'md',
   dense = false,
+  nested = false,
   variant = 'default',
   style,
   accessibilityLabel,
@@ -99,7 +105,7 @@ export function SegmentedPills<K extends string | number>({
               colors={['#A9D8FF', '#4DA6FF']}
               start={{ x: 0.5, y: 0 }}
               end={{ x: 0.5, y: 1 }}
-              style={[styles.pill, styles.pillFlatFill]}
+              style={[styles.pill, styles.pillFlatFill, nested && styles.pillFlatFillNested]}
             >
               {label}
             </LinearGradient>
@@ -127,6 +133,7 @@ export function SegmentedPills<K extends string | number>({
               dense && styles.pillDense,
               dense && lg && styles.pillLgDense,
               flat && styles.pillFlatIdle,
+              flat && nested && styles.pillFlatIdleNested,
             ]}
           >
             {label}
@@ -139,7 +146,14 @@ export function SegmentedPills<K extends string | number>({
   if (flat) {
     return (
       <View
-        style={[styles.track, styles.trackFlat, dense && styles.trackDense, dense && styles.trackFlatDense, style]}
+        style={[
+          styles.track,
+          styles.trackFlat,
+          dense && styles.trackDense,
+          dense && styles.trackFlatDense,
+          nested && styles.trackFlatNested,
+          style,
+        ]}
         accessibilityRole={role === 'radio' ? 'radiogroup' : 'tablist'}
         accessibilityLabel={accessibilityLabel}
       >
@@ -185,6 +199,14 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
   trackFlatDense: { padding: 2, minHeight: 44, gap: 2 },
+  /** Second row under a primary pill track — narrower + a touch shorter, centered. */
+  trackFlatNested: {
+    alignSelf: 'center',
+    width: '86%',
+    minHeight: 44,
+    padding: 2,
+    gap: 2,
+  },
   hit: { flex: 1, minWidth: 0 },
   hitFlat: { alignSelf: 'center', justifyContent: 'center' },
   pill: {
@@ -204,6 +226,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
+  pillFlatFillNested: {
+    height: 40,
+    borderRadius: 18,
+  },
   pillFlatIdle: {
     alignSelf: 'stretch',
     height: 46,
@@ -211,6 +237,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
     paddingVertical: 0,
     justifyContent: 'center',
+  },
+  pillFlatIdleNested: {
+    height: 40,
+    borderRadius: 18,
   },
   pillLg: { paddingVertical: 11 },
   trackDense: { padding: 3 },

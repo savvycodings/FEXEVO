@@ -424,10 +424,9 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
     mode: "manual",
     from: "hub",
   });
-  /** TEMP: start capture flow on rotate / processing / model view via skip links. Remove before shipping. */
-  const [scanCaptureInitialPhase, setScanCaptureInitialPhase] = useState<
-    "capture" | "rotate" | "processing" | "modelView" | "complete"
-  >("capture");
+  /** Capture flow entry phase (normal progress + Calibration Complete). */
+  const [scanCaptureInitialPhase, setScanCaptureInitialPhase] = useState<"capture" | "complete">("capture");
+  const bodyHubScrollRef = useRef<ScrollView>(null);
   /** Game Settings is two steps: player details (hand, side, height, weight), then level. */
   const [gameStep, setGameStep] = useState<"details" | "level">("details");
   const [handInput, setHandInput] = useState<Side | null>(null);
@@ -2143,7 +2142,9 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
           : activeSection === "basicInfo"
             ? "howToMeasure"
             : activeSection === "bodyScanIntro"
-              ? "calibration"
+              ? bodyEntry.from === "calibration"
+                ? "calibration"
+                : "body"
               : activeSection === "bodyScanCapture"
                 ? "bodyScanIntro"
                 : activeSection in WIZARD_BACK
@@ -2154,33 +2155,32 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
                       : "calibration"
                     : null
       );
-    const openScanCapture = () => {
-      setBodyEntry((e) => ({ ...e, mode: "scan", from: "calibration" }));
+    /** Body measurements → 3D Scan → Start Scan lands on the real intro (Get Started). */
+    const openBodyScanIntro = () => {
+      setBodyEntry((e) => ({ ...e, mode: "scan" }));
+      setActiveSection("bodyScanIntro");
+      requestAnimationFrame(() => {
+        bodyHubScrollRef.current?.scrollTo({ y: 0, animated: false });
+      });
+    };
+    const openScanCapture = async () => {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(t("profileHub.scanCapturePermissionTitle"), t("profileHub.scanCapturePermissionBody"));
+        return;
+      }
+      setBodyEntry((e) => ({ ...e, mode: "scan" }));
       setScanCaptureInitialPhase("capture");
-      setActiveSection("bodyScanCapture");
-    };
-    /** TEMP: skip Front→Left photos and land on the rotate screen. Remove before shipping. */
-    const openScanRotateSkip = () => {
-      setBodyEntry((e) => ({ ...e, mode: "scan", from: "calibration" }));
-      setScanCaptureInitialPhase("rotate");
-      setActiveSection("bodyScanCapture");
-    };
-    /** TEMP: open static Processing UI. Remove before shipping. */
-    const openScanProcessingSkip = () => {
-      setBodyEntry((e) => ({ ...e, mode: "scan", from: "calibration" }));
-      setScanCaptureInitialPhase("processing");
-      setActiveSection("bodyScanCapture");
-    };
-    /** TEMP: open static 3D Model View. Remove before shipping. */
-    const openScanModelViewSkip = () => {
-      setBodyEntry((e) => ({ ...e, mode: "scan", from: "calibration" }));
-      setScanCaptureInitialPhase("modelView");
       setActiveSection("bodyScanCapture");
     };
     const leaveScanCapture = () => {
       setBodyEntry((e) => ({ ...e, mode: "scan", from: "calibration" }));
       setScanCaptureInitialPhase("capture");
       setActiveSection("bodyScanIntro");
+    };
+    /** Intro has no media yet — leave freely. Capture flow prompts only after the first photo/video. */
+    const backFromScanChrome = () => {
+      backToHub();
     };
     /** Finish from Measurements Results → Calibration Complete. */
     const finishScanResults = () => {
@@ -2199,6 +2199,7 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
       <View style={styles.screenRoot}>
         {profileChromeHeader}
         <KeyboardAwareScrollView
+          ref={bodyHubScrollRef}
           style={{ flex: 1, width: "100%" }}
           contentContainerStyle={[
             styles.subsectionScrollContent,
@@ -2209,7 +2210,7 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
           bottomOffset={insets.bottom + 12}
         >
           {activeSection === "bodyScanCapture" ? null : (
-            <ProfileHubTitleBar title={currentTitle} onBack={backToHub} />
+            <ProfileHubTitleBar title={currentTitle} onBack={backFromScanChrome} />
           )}
           {activeSection === "bodyScanCapture" ? (
             <BodyScanCaptureFlow
@@ -2231,10 +2232,7 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
               initialExtras={data.profile?.bodyMeasurements ?? null}
               onExtrasSaved={() => void loadRemote()}
               onSaveRemote={saveBodyToAccount}
-              onStartCapture={openScanCapture}
-              onSkipPostPhotos={openScanRotateSkip}
-              onSkipProcessing={openScanProcessingSkip}
-              onSkipModelView={openScanModelViewSkip}
+              onStartCapture={openBodyScanIntro}
               renderFooter={({ label, onPress, saving: bodySavingNow }) => (
                 <SubsectionFooter
                   onBack={backToHub}
@@ -2256,18 +2254,18 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
               onScan={() => {
                 setBodyEntry({ mode: "scan", from: "calibration" });
                 setActiveSection("bodyScanIntro");
+                requestAnimationFrame(() => {
+                  bodyHubScrollRef.current?.scrollTo({ y: 0, animated: false });
+                });
               }}
             />
           ) : activeSection === "bodyScanIntro" ? (
             <BodyScanIntroSection
-              onSkipPostPhotos={openScanRotateSkip}
-              onSkipProcessing={openScanProcessingSkip}
-              onSkipModelView={openScanModelViewSkip}
               footer={
                 <SubsectionFooter
                   onBack={backToHub}
                   primaryLabel={t("profileHub.getStarted")}
-                  onPrimary={openScanCapture}
+                  onPrimary={() => void openScanCapture()}
                   primaryArrow
                   primaryVariant="accent"
                   primaryTestID="scan-intro-start"
@@ -2358,6 +2356,9 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
               onScan={() => {
                 setBodyEntry({ mode: "scan", from: "calibration" });
                 setActiveSection("bodyScanIntro");
+                requestAnimationFrame(() => {
+                  bodyHubScrollRef.current?.scrollTo({ y: 0, animated: false });
+                });
               }}
               onFinish={() => setActiveSection(null)}
             />
