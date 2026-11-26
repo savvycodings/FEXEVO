@@ -40,7 +40,7 @@ import {
 } from './screens'
 import { AchievementDetailScreen } from './screens/AchievementDetailScreen'
 import { FriendRequestDetailScreen } from './screens/FriendRequestDetailScreen'
-import { Header } from './components'
+import { AnalysisLocalHeader, Header } from './components'
 import { MainTabBarBackground } from './components/MainTabBarBackground'
 import { screenEntranceLayout } from './components/PageEntrance'
 import { TAB_ACTIVE, TAB_INACTIVE, renderTabIcon, tabLabelActive } from './components/tabBarStyle'
@@ -53,6 +53,10 @@ import { DOMAIN } from '../constants'
 import { registerCorrectionNotificationDeepLink } from './lib/correctionImageNotifications'
 import { watchPendingMagicShots } from './lib/magicShotJob'
 import { useAiCoachFlowActive } from './lib/aiCoachFlowHeader'
+import {
+  ShellHeaderOverrideProvider,
+  useShellHeaderOverride,
+} from './lib/shellHeaderOverride'
 import { getCachedProfile, setCachedProfile } from './lib/profile-cache'
 import { SessionDataProvider, useSessionData } from './context/SessionDataContext'
 import { CoachAssistantProvider, useCoachAssistant } from './context/CoachAssistantContext'
@@ -231,7 +235,11 @@ function AssistantTabPlaceholder() {
 }
 
 function MainTabsLayout(props: { profileRefreshTick: number; onProfileUpdated: () => void }) {
-  return <MainTabsLayoutInner {...props} />
+  return (
+    <ShellHeaderOverrideProvider>
+      <MainTabsLayoutInner {...props} />
+    </ShellHeaderOverrideProvider>
+  )
 }
 
 function MainTabsLayoutInner({
@@ -403,6 +411,7 @@ function MainTabsLayoutInner({
 
   const headerSearchLeft = activeTabName === 'You'
   const aiCoachFlowActive = useAiCoachFlowActive()
+  const shellHeaderOverride = useShellHeaderOverride()
   // Logo only on the AI Coach home; the upload flow (picker → Set Clip → results) shows the profile header.
   const coachHomeHeader =
     !viewerIsCoach && (activeTabName == null || activeTabName === 'AICoach') && !aiCoachFlowActive
@@ -503,21 +512,30 @@ function MainTabsLayoutInner({
   return (
     <View style={styles.shell}>
       <View style={styles.container}>
-      <Header
-        flatOverlay
-        mark={coachHomeHeader ? 'logo' : 'pro'}
-        onProPress={
-          coachHomeHeader ? undefined : () => stackNavigation.navigate('ProSubscription')
-        }
-        onProfilePress={headerSearchLeft || coachHomeHeader ? undefined : () => goToTab('You')}
-        profileName={profileName}
-        profileRank={profileRank}
-        profileImageUri={profileImageUri}
-        onSettingsPress={() => stackNavigation.navigate('ProfileSettings')}
-        onNotificationsPress={() => stackNavigation.navigate('Notifications')}
-        headerLeftMode={headerSearchLeft ? 'search' : 'profile'}
-        onSearchPress={headerSearchLeft ? () => stackNavigation.navigate('InviteSearch') : undefined}
-      />
+      {shellHeaderOverride ? (
+        <AnalysisLocalHeader
+          title={shellHeaderOverride.title}
+          onBack={shellHeaderOverride.onBack}
+          profileImageUri={profileImageUri}
+          onProfilePress={() => goToTab('You')}
+        />
+      ) : (
+        <Header
+          flatOverlay
+          mark={coachHomeHeader ? 'logo' : 'pro'}
+          onProPress={
+            coachHomeHeader ? undefined : () => stackNavigation.navigate('ProSubscription')
+          }
+          onProfilePress={headerSearchLeft || coachHomeHeader ? undefined : () => goToTab('You')}
+          profileName={profileName}
+          profileRank={profileRank}
+          profileImageUri={profileImageUri}
+          onSettingsPress={() => stackNavigation.navigate('ProfileSettings')}
+          onNotificationsPress={() => stackNavigation.navigate('Notifications')}
+          headerLeftMode={headerSearchLeft ? 'search' : 'profile'}
+          onSearchPress={headerSearchLeft ? () => stackNavigation.navigate('InviteSearch') : undefined}
+        />
+      )}
       <View style={styles.tabsShell}>
         <Tab.Navigator
           key={viewerIsCoach ? 'coach-tabs' : 'student-tabs'}

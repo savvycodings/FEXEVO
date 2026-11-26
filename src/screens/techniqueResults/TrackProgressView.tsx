@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   ActivityIndicator,
   BackHandler,
@@ -9,9 +9,9 @@ import {
   Text,
   View,
 } from 'react-native'
+import { useFocusEffect } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { LinearGradient } from 'expo-linear-gradient'
 import Svg, { Circle, Defs, G, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg'
@@ -19,6 +19,7 @@ import { ThemeContext } from '../../context'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
 import { GlowButton } from '../../components/ui'
 import { useContactJoints } from '../../lib/jointsApi'
+import { useSetShellHeaderOverride } from '../../lib/shellHeaderOverride'
 import {
   type CompareMetric,
   buildCompareMetrics,
@@ -121,6 +122,22 @@ export function TrackProgressView({
     })
     return () => sub.remove()
   }, [onClose])
+
+  const setShellHeaderOverride = useSetShellHeaderOverride()
+
+  useFocusEffect(
+    useCallback(() => {
+      const title = t('analysis.trackProgress')
+      setShellHeaderOverride({
+        title,
+        onBack: () => {
+          setShellHeaderOverride(null)
+          onClose()
+        },
+      })
+      return () => setShellHeaderOverride(null)
+    }, [onClose, setShellHeaderOverride, t])
+  )
 
   const previous = history.previous
   const prevMetrics = useMemo(() => buildCompareMetrics(previous?.metrics, t), [previous?.metrics, t])
@@ -241,29 +258,6 @@ export function TrackProgressView({
 
   return (
     <View style={[styles.root, { backgroundColor: theme.backgroundColor }]} testID="track-progress">
-      <View style={styles.nav}>
-        <Pressable
-          onPress={onClose}
-          hitSlop={12}
-          accessibilityRole="button"
-          accessibilityLabel={t('analysis.back')}
-          style={styles.navSide}
-        >
-          <Ionicons name="chevron-back" size={24} color="#86A7D2" />
-        </Pressable>
-        <View style={styles.navCenter}>
-          <Text allowFontScaling={false} numberOfLines={1} style={[styles.navTitle, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.trackProgress')}
-          </Text>
-          <Text allowFontScaling={false} numberOfLines={1} style={[styles.navSub, { fontFamily: theme.mediumFont }]}>
-            {history.shotLabel
-              ? `${t('analysis.compareOverTime')} • ${history.shotLabel}`
-              : t('analysis.compareOverTime')}
-          </Text>
-        </View>
-        <View style={styles.navSide} />
-      </View>
-
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingBottom: 28 + insets.bottom }]}
@@ -650,19 +644,9 @@ export function TrackProgressView({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  nav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 4,
-    marginBottom: 4,
-  },
-  navSide: { width: 20, alignItems: 'center', justifyContent: 'center' },
-  navCenter: { flex: 1, alignItems: 'center' },
-  navTitle: { color: '#FFFFFF', fontSize: 22, textAlign: 'center' },
-  navSub: { color: '#00B8FF', fontSize: 13, textAlign: 'center', marginTop: 2 },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 20, gap: 10 },
+  // Same rhythm as Full Body Analysis under-nav gap (16).
+  content: { paddingHorizontal: 20, paddingTop: 16, gap: 10 },
   segTrack: {
     flexDirection: 'row',
     height: 52,

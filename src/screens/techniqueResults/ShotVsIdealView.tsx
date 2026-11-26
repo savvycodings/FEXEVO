@@ -1,5 +1,6 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useFocusEffect } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -8,9 +9,9 @@ import { LocalSvgAsset } from '../../components/LocalSvgAsset'
 import { GlowButton } from '../../components/ui'
 import { useContactJoints, type ContactJoint } from '../../lib/jointsApi'
 import { useHologram, type HologramPartId } from '../../lib/hologramJob'
+import { useSetShellHeaderOverride } from '../../lib/shellHeaderOverride'
 import { landmarkVisOk, poseAngle } from '../../lib/poseJointAngles'
 import { nearestPoseByFrame, type LandmarkPoint, type PoseFrameRow } from '../../lib/techniquePose'
-import { BackArrowIcon } from './BackArrowIcon'
 import { BodyPartGlyph } from './bodyPartGlyphs'
 import { severityOf, type ViewJoint } from './ViewAnglesPage'
 import { PlayableClip } from './PlayableClip'
@@ -310,6 +311,23 @@ export function ShotVsIdealView({
     return () => sub.remove()
   }, [onClose])
 
+  const setShellHeaderOverride = useSetShellHeaderOverride()
+
+  // Same page-local shell as Full Body Analysis: back + title left, profile right.
+  useFocusEffect(
+    useCallback(() => {
+      const title = t('analysis.yourShotVsIdeal')
+      setShellHeaderOverride({
+        title,
+        onBack: () => {
+          setShellHeaderOverride(null)
+          onClose()
+        },
+      })
+      return () => setShellHeaderOverride(null)
+    }, [onClose, setShellHeaderOverride, t])
+  )
+
   const contactPose = useMemo(() => {
     if (!poseFrames.length) return null
     if (impactFrame != null) return nearestPoseByFrame(poseFrames, impactFrame)
@@ -396,27 +414,6 @@ export function ShotVsIdealView({
   // Host tab scenes already clear the status bar — do not stack insets.top again.
   return (
     <View style={[styles.root, { backgroundColor: theme.backgroundColor }]}>
-      <View style={styles.nav}>
-        <Pressable
-          onPress={onClose}
-          hitSlop={12}
-          accessibilityRole="button"
-          accessibilityLabel={t('analysis.back')}
-          style={styles.navSide}
-        >
-          <BackArrowIcon />
-        </Pressable>
-        <View style={styles.navCenter}>
-          <Text allowFontScaling={false} style={[styles.navTitle, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.yourShotVsIdeal')}
-          </Text>
-          <Text allowFontScaling={false} style={[styles.navSub, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.shotVsIdealSubtitle')}
-          </Text>
-        </View>
-        <View style={styles.navSide} />
-      </View>
-
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingBottom: 32 + insets.bottom }]}
@@ -660,19 +657,9 @@ export function ShotVsIdealView({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  nav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 4,
-    marginBottom: 4,
-  },
-  navSide: { width: 20, alignItems: 'center', justifyContent: 'center' },
-  navCenter: { flex: 1, alignItems: 'center' },
-  navTitle: { color: '#FFFFFF', fontSize: 22, textAlign: 'center' },
-  navSub: { color: '#00B8FF', fontSize: 13, textAlign: 'center', marginTop: 2 },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 20, gap: 10 },
+  // Same rhythm as Full Body Analysis under-nav gap (16).
+  content: { paddingHorizontal: 20, paddingTop: 16, gap: 10 },
   videoRow: { flexDirection: 'row', gap: 10 },
   videoCard: {
     flex: 1,

@@ -1,4 +1,4 @@
-import { Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   BackHandler,
@@ -15,6 +15,7 @@ import {
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av'
 import { Image as FrameImage } from 'expo-image'
 import { captureRef } from 'react-native-view-shot'
+import { useFocusEffect } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -36,6 +37,7 @@ import {
   type OrbitFrameSet,
 } from '../../lib/orbitFrameCache'
 import { orbitKeypointsAt } from '../../lib/orbitKeypoints'
+import { useSetShellHeaderOverride } from '../../lib/shellHeaderOverride'
 import { useContactJoints, type ContactJoint, type DetailJoint, type JointReading } from '../../lib/jointsApi'
 import { kineticChainTiming } from '../../lib/kineticChain'
 import { poseAngle } from '../../lib/poseJointAngles'
@@ -1079,6 +1081,24 @@ export function Smart3DView({
     return () => sub.remove()
   }, [onClose])
 
+  const setShellHeaderOverride = useSetShellHeaderOverride()
+
+  // Only Full Body Analysis swaps the shell header. React state (not a module store) so
+  // leaving / Fast Refresh cannot leave other pages with a blank left nav.
+  useFocusEffect(
+    useCallback(() => {
+      const title = t('analysis.smart3dTitle')
+      setShellHeaderOverride({
+        title,
+        onBack: () => {
+          setShellHeaderOverride(null)
+          onClose()
+        },
+      })
+      return () => setShellHeaderOverride(null)
+    }, [onClose, setShellHeaderOverride, t])
+  )
+
   const tabs = [
     { id: 'player' as const, label: t('analysis.smart3dPlayer') },
     { id: 'pro' as const, label: t('analysis.idealForm') },
@@ -1171,24 +1191,6 @@ export function Smart3DView({
   return (
     <View style={styles.screen}>
       <View style={styles.titleRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('analysis.back')}
-          hitSlop={12}
-          onPress={onClose}
-          style={styles.back}
-        >
-          <Ionicons name="chevron-back" size={28} color="#86A7D2" />
-        </Pressable>
-        <View style={styles.titleCopy}>
-          <Text allowFontScaling={false} style={[styles.title, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.smart3dTitle')}
-          </Text>
-          <Text allowFontScaling={false} style={[styles.subtitle, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.smart3dSubtitle')}
-          </Text>
-        </View>
-        <View style={styles.back} />
         <Pressable accessibilityRole="button" testID="smart3d-view-chip" style={styles.viewChip}>
           <Ionicons name="scan-outline" size={14} color="#FFFFFF" />
           <Text allowFontScaling={false} numberOfLines={1} style={[styles.viewChipText, { fontFamily: theme.mediumFont }]}>
@@ -1670,12 +1672,14 @@ function CompareFixRow({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10, position: 'relative' },
-  back: { width: 20, alignItems: 'center', justifyContent: 'center' },
-  titleCopy: { flex: 1, alignItems: 'center', paddingHorizontal: 56 },
-  title: { color: UI.text, fontSize: 22, textAlign: 'center' },
-  subtitle: { color: '#00B8FF', fontSize: 13, textAlign: 'center' },
+  // Match space under the mode pills (`modePill` marginBottom: 16).
+  screen: { flex: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    marginBottom: 10,
+  },
   modePill: { marginBottom: 16 },
   layerPill: { marginBottom: 0 },
   main3d: { flex: 1, minHeight: 0, gap: 10, alignSelf: 'stretch' },
@@ -1799,9 +1803,6 @@ const styles = StyleSheet.create({
   },
   kineticWrap: { flex: 1 },
   viewChip: {
-    position: 'absolute',
-    right: 0,
-    top: 3,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,

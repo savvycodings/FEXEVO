@@ -1,6 +1,7 @@
 export { LanguageToggle } from './LanguageToggle'
 export { Icon } from './Icon'
 export { Header } from './Header'
+export { AnalysisLocalHeader } from './AnalysisLocalHeader'
 export { WelcomeHeader } from './WelcomeHeader'
 export { AnthropicIcon } from './AnthropicIcon'
 export { GeminiIcon } from './GeminiIcon'
