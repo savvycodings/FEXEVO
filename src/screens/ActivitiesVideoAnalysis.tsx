@@ -12,8 +12,10 @@ import {
   ActivityIndicator,
 } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useFocusEffect, useNavigation } from '@react-navigation/native'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
+import { useSetShellHeaderOverride } from '../lib/shellHeaderOverride'
 import { DOMAIN } from '../../constants'
 import { proLibraryVideoUrl, resolveTechniqueVideoUrl } from '../lib/mediaUrl'
 import { authClient } from '../lib/auth-client'
@@ -52,8 +54,6 @@ import { ActionPlanPage } from './techniqueResults/ActionPlanPage'
 import { ShotVsIdealView } from './techniqueResults/ShotVsIdealView'
 import { TrackProgressView } from './techniqueResults/TrackProgressView'
 import { compareMetricsFromSummary } from './techniqueResults/shotHistory'
-import { useNavigation } from '@react-navigation/native'
-import { useFavoriteIds } from '../lib/activitiesFavorites'
 import { parsePhysicalMetricsFromAnalysis } from '../lib/physicalMetrics'
 import {
   parseBiomechanicsSummary,
@@ -83,7 +83,6 @@ const SHOW_COMFY_CORRECTIONS =
 const GOOD_INDICATOR_ICON = require('../../assets/videoanalysis/goodindicator.svg')
 const BAD_INDICATOR_ICON = require('../../assets/videoanalysis/badindicaor.svg')
 /** Back chevron on the analysis title. */
-const NAV_ICON_TINT = '#86A7D2'
 
 const VA = {
   accent: '#00B8FF',
@@ -246,40 +245,6 @@ function getStyles(theme: any) {
     scroll: { flex: 1 },
     // Clear the main tab bar so Progress / Smart 3D stay reachable when Overview scrolls.
     scrollInner: { paddingBottom: 28 },
-    titleNavRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: pad,
-      marginBottom: 12,
-      gap: 8,
-    },
-    titleNavBack: {
-      width: 36,
-      height: 36,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    titleNavCenter: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      minWidth: 0,
-    },
-    shotTitleMain: {
-      fontFamily: theme.boldFont ?? theme.semiBoldFont,
-      fontSize: 20,
-      color: '#FFFFFF',
-      textAlign: 'center',
-      alignSelf: 'stretch',
-    },
-    shotTitleSub: {
-      fontFamily: theme.regularFont,
-      fontSize: 13,
-      color: '#00B8FF',
-      marginTop: 2,
-      textAlign: 'center',
-      alignSelf: 'stretch',
-    },
     /** Wraps the video panel; radii are applied inside the panel for stacked layout. */
     videoShell: {
       marginHorizontal: pad,
@@ -601,10 +566,9 @@ export function ActivitiesVideoAnalysis({
   onBack: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const { favoriteIds, toggleFavorite } = useFavoriteIds()
-  const isFavorite = favoriteIds.has(session.analysisId)
   const navigation = useNavigation()
   const { theme } = useContext(ThemeContext)
+  const setShellHeaderOverride = useSetShellHeaderOverride()
   const { width: winW } = useWindowDimensions()
   /** Video width: screen minus mock gutters (video sits in `videoShell`). */
   const videoW = useMemo(() => Math.max(160, Math.floor(winW - 2 * SCREEN_GUTTER)), [winW])
@@ -701,6 +665,22 @@ export function ActivitiesVideoAnalysis({
     setDrillsReturn(returnTo)
     setOverviewDetail('drills')
   }
+
+  // Hub (Overview | View Angles | Action Plan) shares one local shell nav; subpages claim their own.
+  useFocusEffect(
+    useCallback(() => {
+      if (overviewDetail !== 'overview') return
+      const title = t('analysis.yourAnalysis')
+      setShellHeaderOverride({
+        title,
+        onBack: () => {
+          setShellHeaderOverride(null)
+          onBack()
+        },
+      })
+      return () => setShellHeaderOverride(null)
+    }, [overviewDetail, onBack, setShellHeaderOverride, t])
+  )
 
   const styles = useMemo(() => getStyles(theme), [theme])
 
@@ -1249,50 +1229,13 @@ export function ActivitiesVideoAnalysis({
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollInner,
-          // Sits below the global <Header/> in main.tsx, which already pads insets.top.
-          // Matches the Activities Shots home page (paddingTop: 8) so the back row has
-          // the same top padding when you tap into a shot.
-          { paddingTop: 8 },
+          // Space under the local shell nav (same rhythm as Full Body Analysis).
+          { paddingTop: 16 },
         ]}
         // Keep Overview scrollable on short phones so Progress / Smart 3D stay reachable.
         showsVerticalScrollIndicator={false}
         removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
       >
-        <View style={styles.titleNavRow}>
-          <TouchableOpacity
-            style={styles.titleNavBack}
-            onPress={onBack}
-            activeOpacity={0.85}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityLabel={t('analysis.back')}
-          >
-            <Ionicons name="chevron-back" size={24} color={NAV_ICON_TINT} />
-          </TouchableOpacity>
-          <View style={styles.titleNavCenter}>
-            <Text allowFontScaling={false} style={styles.shotTitleMain} numberOfLines={1}>
-              {t('analysis.yourAnalysis')}
-            </Text>
-            {shotTitle ? (
-              <Text allowFontScaling={false} style={styles.shotTitleSub} numberOfLines={1}>
-                {session.shotLabel ?? shotTitle}
-              </Text>
-            ) : null}
-          </View>
-          <TouchableOpacity
-            style={styles.titleNavBack}
-            onPress={() => toggleFavorite(session.analysisId)}
-            activeOpacity={0.85}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityState={{ selected: isFavorite }}
-            accessibilityLabel={t(isFavorite ? 'activities.favoriteRemove' : 'activities.favoriteAdd')}
-            testID="analysis-favorite"
-          >
-            <Ionicons name={isFavorite ? 'star' : 'star-outline'} size={24} color={isFavorite ? '#FFC93C' : NAV_ICON_TINT} />
-          </TouchableOpacity>
-        </View>
-
         <View style={{ paddingHorizontal: SCREEN_GUTTER }}>
         <ResultSectionPill
           tabs={[

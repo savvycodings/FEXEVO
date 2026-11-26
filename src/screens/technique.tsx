@@ -66,6 +66,7 @@ import type {
 } from '../navigation/types'
 import { takeSelfAnalyzeShot } from '../lib/pendingSelfAnalyzeShot'
 import { setAiCoachFlowActive } from '../lib/aiCoachFlowHeader'
+import { useSetShellHeaderOverride } from '../lib/shellHeaderOverride'
 import { useTranslation } from 'react-i18next'
 import { LocalSvgAsset } from '../components/LocalSvgAsset'
 import InCardRecorder from '../components/InCardRecorder'
@@ -2317,6 +2318,24 @@ export function Technique() {
     setAiCoachFlowActive(aiCoachFlowActive)
   }, [aiCoachFlowActive])
   useEffect(() => () => setAiCoachFlowActive(false), [])
+
+  const setShellHeaderOverride = useSetShellHeaderOverride()
+  // Your analysis hub (Overview | View Angles | Action Plan) shares one local shell nav.
+  useFocusEffect(
+    useCallback(() => {
+      if (step !== 3 || resultsDetail !== 'overview') return
+      const title = t('analysis.yourAnalysis')
+      setShellHeaderOverride({
+        title,
+        onBack: () => {
+          setShellHeaderOverride(null)
+          resetToNewVideo()
+        },
+      })
+      return () => setShellHeaderOverride(null)
+    }, [step, resultsDetail, resetToNewVideo, setShellHeaderOverride, t])
+  )
+
   const coachBanner =
     coachBannerLoaded && assignedCoach ? (
       <AICoachCoachReviewBanner
@@ -3314,35 +3333,6 @@ export function Technique() {
 
         {step === 3 && (
           <View style={styles.step2}>
-            <View style={styles.analysisTitleRow}>
-              <TouchableOpacity
-                onPress={resetToNewVideo}
-                hitSlop={12}
-                accessibilityRole="button"
-                accessibilityLabel={t('analysis.back')}
-                style={styles.analysisTitleSide}
-              >
-                <Ionicons name="chevron-back" size={24} color="#86A7D2" />
-              </TouchableOpacity>
-              <View style={styles.analysisTitleCenter}>
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.analysisTitle, { fontFamily: theme.semiBoldFont }]}
-                >
-                  {t('analysis.yourAnalysis')}
-                </Text>
-                {(userShot?.shotLabel ?? proReferenceShot) ? (
-                  <Text
-                    allowFontScaling={false}
-                    numberOfLines={1}
-                    style={[styles.analysisTitleSub, { fontFamily: theme.regularFont }]}
-                  >
-                    {userShot?.shotLabel ?? proReferenceShot}
-                  </Text>
-                ) : null}
-              </View>
-              <View style={styles.analysisTitleSide} />
-            </View>
             <TechniqueResults
               section={resultSection}
               onSectionChange={onResultSectionChange}
@@ -4698,38 +4688,8 @@ function getStyles(theme: any) {
       color: '#fff',
       textAlign: 'center',
     },
-    step2: { position: 'relative' as const, flexShrink: 0, gap: 20 },
+    step2: { position: 'relative' as const, flexShrink: 0, gap: 20, paddingTop: 16 },
     hidden: { display: 'none' as const },
-    analysisTitleRow: {
-      flexDirection: 'row' as const,
-      alignItems: 'center' as const,
-      marginBottom: -4,
-    },
-    analysisTitleSide: {
-      width: 36,
-      height: 36,
-      alignItems: 'center' as const,
-      justifyContent: 'center' as const,
-    },
-    analysisTitleCenter: {
-      flex: 1,
-      minWidth: 0,
-      alignItems: 'center' as const,
-      justifyContent: 'center' as const,
-    },
-    analysisTitle: {
-      color: '#FFFFFF',
-      fontSize: 22,
-      textAlign: 'center' as const,
-      alignSelf: 'stretch' as const,
-    },
-    analysisTitleSub: {
-      color: '#00B8FF',
-      fontSize: 13,
-      marginTop: 2,
-      textAlign: 'center' as const,
-      alignSelf: 'stretch' as const,
-    },
     /** Step 2: scroll region + pinned actions above tab bar */
     step2SplitRoot: {
       flex: 1,
