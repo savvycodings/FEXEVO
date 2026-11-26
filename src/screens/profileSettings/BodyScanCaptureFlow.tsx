@@ -1,6 +1,8 @@
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Animated,
+  Easing,
   Image,
   Modal,
   Pressable,
@@ -13,6 +15,8 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
+import { CameraView, useCameraPermissions } from "expo-camera";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemeContext } from "../../context";
@@ -20,12 +24,20 @@ import { GlowButton } from "../../components/ui";
 import { glow } from "../progress/progressTheme";
 import { ProfileHubTitleBar } from "./ProfileHubParts";
 import { BodyScanRotateRing } from "./BodyScanRotateRing";
-import { BodyScanProcessingScreen } from "./BodyScanProcessingScreen";
+import { BodyScanProcessingScreen, type BodyScanUploadPackage } from "./BodyScanProcessingScreen";
 import { BodyScanModelViewScreen } from "./BodyScanModelViewScreen";
 import { BodyScanCalibrationComplete } from "./BodyScanCalibrationComplete";
 import type { ScanResultsProfile } from "./BodyScanMeasurementsResults";
+import {
+  clearBodyScanDraft,
+  draftHasMedia,
+  loadBodyScanDraft,
+  saveBodyScanDraft,
+  type BodyScanDraftPhase,
+} from "./bodyScanDraft";
 
 export type ScanCaptureStep = "front" | "right" | "back" | "left";
+export type BodyScanCaptureStep = ScanCaptureStep;
 export type ScanCapturePhase =
   | "capture"
   | "review"
@@ -35,9 +47,10 @@ export type ScanCapturePhase =
   | "complete";
 
 const STEPS: ScanCaptureStep[] = ["front", "right", "back", "left"];
+const ROTATE_DURATION_SEC = 15;
+const ROTATE_MIN_SEC = 8;
 
 const GUIDE: Record<ScanCaptureStep, ImageSourcePropType> = {
-  // Same photographic athlete as the manual upper-body measurements page.
   front: require("../../../assets/calibration/upper.jpg"),
   right: require("../../../assets/bodyscan/right.png"),
   back: require("../../../assets/bodyscan/back.png"),
@@ -49,17 +62,29 @@ const TIP_CHECK = require("../../../assets/bodyscan/tip-check.png");
 const ROTATE_HERO = require("../../../assets/bodyscan/rotate-hero-fit.png");
 const CHECKLIST_TICK = require("../../../assets/bodyscan/checklist-tick.png");
 
-/** Cropped hero art (athlete + platform + short fade), native px. */
 const HERO_NATIVE_W = 360;
 const HERO_NATIVE_H = 430;
 
 type Phase = ScanCapturePhase;
 type ThumbSheet = "gallery" | "actions" | "preview" | null;
+type RotateMode = "idle" | "recording" | "review";
 
 function nextThumbIndex(list: (string | null)[], preferNear: number): number | null {
   for (let i = preferNear - 1; i >= 0; i--) if (list[i]) return i;
   for (let i = list.length - 1; i >= 0; i--) if (list[i]) return i;
   return null;
+}
+
+function buildUploadPackage(uris: (string | null)[], videoUri: string | null): BodyScanUploadPackage {
+  return {
+    photos: {
+      front: uris[0],
+      right: uris[1],
+      back: uris[2],
+      left: uris[3],
+    },
+    videoUri,
+  };
 }
 
 export function BodyScanCaptureFlow({
@@ -74,11 +99,10 @@ export function BodyScanCaptureFlow({
 }: {
   onBack: () => void;
   onDone: () => void;
-  /** TEMP: jump straight to rotate / processing while building later steps. */
+  /** Entry phase when the parent remounts the flow (e.g. Calibration Complete). */
   initialPhase?: Phase;
   onPhaseChange?: (phase: Phase) => void;
   profile?: ScanResultsProfile;
-  /** After Measurements Results → Finish → Calibration Complete. */
   onFinishResults?: () => void;
   onGoProfile?: () => void;
   onViewElite?: () => void;
@@ -94,10 +118,146 @@ export function BodyScanCaptureFlow({
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [busy, setBusy] = useState(false);
   const [thumbSheet, setThumbSheet] = useState<ThumbSheet>(null);
+  const [rotateMode, setRotateMode] = useState<RotateMode>("idle");
+  const [ringSeconds, setRingSeconds] = useState(ROTATE_DURATION_SEC);
+  const [pendingVideoUri, setPendingVideoUri] = useState<string | null>(null);
+  const [scanAssets, setScanAssets] = useState<BodyScanUploadPackage | null>(null);
+
+  const cameraRef = useRef<CameraView>(null);
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const [cameraReady, setCameraReady] = useState(false);
+  const [draftReady, setDraftReady] = useState(initialPhase !== "capture");
+  const recordStartedRef = useRef(false);
+  const recordCancelledRef = useRef(false);
+  const recordStartedAtRef = useRef<number | null>(null);
+  const ringProgressAnim = useRef(new Animated.Value(1)).current;
+  const ringTimingRef = useRef<Animated.CompositeAnimation | null>(null);
+  const ringLabelIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const urisRef = useRef(uris);
+  const phaseRef = useRef(phase);
+  const stepIndexRef = useRef(stepIndex);
+  const pendingVideoRef = useRef(pendingVideoUri);
+  const scanAssetsRef = useRef(scanAssets);
+  urisRef.current = uris;
+  phaseRef.current = phase;
+  stepIndexRef.current = stepIndex;
+  pendingVideoRef.current = pendingVideoUri;
+  scanAssetsRef.current = scanAssets;
 
   useEffect(() => {
     onPhaseChange?.(phase);
   }, [phase, onPhaseChange]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      // Non-capture entry (e.g. complete) — don't hydrate over the current step.
+      if (initialPhase !== "capture") {
+        setDraftReady(true);
+        return;
+      }
+      const draft = await loadBodyScanDraft();
+      if (cancelled) return;
+      // Only resume an in-progress capture. Terminal drafts (from old skip links or a
+      // finished session) must not jump Get Started straight to model view.
+      const resumable =
+        draft &&
+        draftHasMedia(draft) &&
+        (draft.phase === "capture" || draft.phase === "review" || draft.phase === "rotate");
+      if (resumable && draft) {
+        setUris(draft.photoUris);
+        const last = draft.photoUris.reduce<number | null>((acc, u, i) => (u ? i : acc), null);
+        setLastThumbIndex(last);
+        setStepIndex(draft.stepIndex);
+        setPendingVideoUri(draft.videoUri);
+        if (draft.videoUri) {
+          setScanAssets(buildUploadPackage(draft.photoUris, draft.videoUri));
+        }
+        setPhase(draft.phase);
+        if (draft.phase === "rotate" && draft.videoUri) {
+          setRotateMode("review");
+        }
+      } else if (draft) {
+        await clearBodyScanDraft();
+      }
+      setDraftReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPhase]);
+
+  useEffect(() => {
+    return () => {
+      ringTimingRef.current?.stop();
+      if (ringLabelIntervalRef.current) clearInterval(ringLabelIntervalRef.current);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  function scheduleDraftSave() {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      void saveBodyScanDraft({
+        stepIndex: stepIndexRef.current,
+        phase: phaseRef.current as BodyScanDraftPhase,
+        photoUris: urisRef.current,
+        videoUri: pendingVideoRef.current ?? scanAssetsRef.current?.videoUri ?? null,
+      });
+    }, 450);
+  }
+
+  useEffect(() => {
+    if (!draftReady) return;
+    if (phase === "complete") return;
+    const hasWork = uris.some(Boolean) || Boolean(pendingVideoUri) || Boolean(scanAssets?.videoUri);
+    if (!hasWork && phase === "capture") return;
+    scheduleDraftSave();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uris, pendingVideoUri, phase, stepIndex, draftReady, scanAssets?.videoUri]);
+
+  async function persistDraftNow() {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    await saveBodyScanDraft({
+      stepIndex: stepIndexRef.current,
+      phase: phaseRef.current as BodyScanDraftPhase,
+      photoUris: urisRef.current,
+      videoUri: pendingVideoRef.current ?? scanAssetsRef.current?.videoUri ?? null,
+    });
+  }
+
+  function requestLeave(leave: () => void) {
+    // Only prompt once the user has captured at least one photo or video.
+    const hasWork =
+      urisRef.current.some(Boolean) ||
+      Boolean(pendingVideoRef.current) ||
+      Boolean(scanAssetsRef.current?.videoUri);
+    if (!hasWork) {
+      leave();
+      return;
+    }
+    Alert.alert(t("profileHub.scanExitTitle"), t("profileHub.scanExitBody"), [
+      { text: t("profileHub.scanExitStay"), style: "cancel" },
+      {
+        text: t("profileHub.scanExitLeave"),
+        style: "destructive",
+        onPress: () => {
+          void (async () => {
+            await persistDraftNow();
+            leave();
+          })();
+        },
+      },
+    ]);
+  }
+
+  function finishSessionAnd(leave: () => void) {
+    void clearBodyScanDraft().then(leave);
+  }
 
   const step = STEPS[stepIndex];
   const title =
@@ -118,9 +278,26 @@ export function BodyScanCaptureFlow({
   const capturedCount = useMemo(() => uris.filter(Boolean).length, [uris]);
   const thumbUri = lastThumbIndex != null ? uris[lastThumbIndex] : null;
   const selectedUri = selectedPhotoIndex != null ? uris[selectedPhotoIndex] : null;
-  // Figma guide frame: 360×429, radius 20 — scale to content width, keep aspect.
   const guideW = Math.min(360, Math.max(1, windowDims.width - 40));
   const guideH = Math.round((guideW * 429) / 360);
+
+  function applyCapturedUri(uri: string) {
+    const capturedAt = stepIndex;
+    setUris((prev) => {
+      const next = [...prev];
+      next[capturedAt] = uri;
+      return next;
+    });
+    setLastThumbIndex(capturedAt);
+    if (capturedAt >= STEPS.length - 1) {
+      setPhase("rotate");
+      setRotateMode("idle");
+      setPendingVideoUri(null);
+      resetRingVisuals();
+    } else {
+      setStepIndex(capturedAt + 1);
+    }
+  }
 
   async function takePhoto() {
     if (busy || phase !== "capture") return;
@@ -137,19 +314,31 @@ export function BodyScanCaptureFlow({
         allowsEditing: false,
       });
       if (result.canceled || !result.assets?.[0]?.uri) return;
-      const uri = result.assets[0].uri;
-      const capturedAt = stepIndex;
-      setUris((prev) => {
-        const next = [...prev];
-        next[capturedAt] = uri;
-        return next;
-      });
-      setLastThumbIndex(capturedAt);
-      if (capturedAt >= STEPS.length - 1) {
-        setPhase("rotate");
-      } else {
-        setStepIndex(capturedAt + 1);
+      applyCapturedUri(result.assets[0].uri);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pickPhotoFromLibrary() {
+    if (busy || phase !== "capture") return;
+    setBusy(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          t("profileHub.scanCaptureLibraryPermissionTitle"),
+          t("profileHub.scanCaptureLibraryPermissionBody")
+        );
+        return;
       }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.85,
+        allowsEditing: false,
+      });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      applyCapturedUri(result.assets[0].uri);
     } finally {
       setBusy(false);
     }
@@ -180,6 +369,201 @@ export function BodyScanCaptureFlow({
     }
     setSelectedPhotoIndex(null);
     setThumbSheet(null);
+  }
+
+  function resetRingVisuals() {
+    ringTimingRef.current?.stop();
+    ringTimingRef.current = null;
+    if (ringLabelIntervalRef.current) {
+      clearInterval(ringLabelIntervalRef.current);
+      ringLabelIntervalRef.current = null;
+    }
+    ringProgressAnim.setValue(1);
+    setRingSeconds(ROTATE_DURATION_SEC);
+  }
+
+  function stopRingAnimation() {
+    ringTimingRef.current?.stop();
+    ringTimingRef.current = null;
+    if (ringLabelIntervalRef.current) {
+      clearInterval(ringLabelIntervalRef.current);
+      ringLabelIntervalRef.current = null;
+    }
+  }
+
+  function startRingAnimation() {
+    stopRingAnimation();
+    ringProgressAnim.setValue(1);
+    setRingSeconds(ROTATE_DURATION_SEC);
+    // SVG strokeDashoffset cannot use the native driver — JS driver still updates every frame smoothly.
+    const timing = Animated.timing(ringProgressAnim, {
+      toValue: 0,
+      duration: ROTATE_DURATION_SEC * 1000,
+      useNativeDriver: false,
+      easing: Easing.linear, // wall-clock match with the 15s recording
+    });
+    ringTimingRef.current = timing;
+    timing.start();
+    ringLabelIntervalRef.current = setInterval(() => {
+      const startedAt = recordStartedAtRef.current;
+      if (startedAt == null) return;
+      const remaining = Math.max(0, ROTATE_DURATION_SEC - (Date.now() - startedAt) / 1000);
+      setRingSeconds(Math.max(0, Math.ceil(remaining)));
+      if (remaining <= 0 && ringLabelIntervalRef.current) {
+        clearInterval(ringLabelIntervalRef.current);
+        ringLabelIntervalRef.current = null;
+      }
+    }, 200);
+  }
+
+  /** Too-short → retry idle. Long enough → review (Retake / Looks good), not processing yet. */
+  function acceptRotateTake(uri: string, durationSec: number) {
+    stopRingAnimation();
+    recordStartedRef.current = false;
+    recordStartedAtRef.current = null;
+    setCameraReady(false);
+
+    if (durationSec < ROTATE_MIN_SEC) {
+      Alert.alert(
+        t("profileHub.scanRotateTooShortTitle"),
+        t("profileHub.scanRotateTooShortBody", { seconds: ROTATE_MIN_SEC })
+      );
+      setPendingVideoUri(null);
+      setRotateMode("idle");
+      resetRingVisuals();
+      return;
+    }
+
+    setPendingVideoUri(uri);
+    setRotateMode("review");
+    ringProgressAnim.setValue(0);
+    setRingSeconds(0);
+  }
+
+  function confirmRotateLooksGood() {
+    if (!pendingVideoUri) return;
+    const pack = buildUploadPackage(uris, pendingVideoUri);
+    setScanAssets(pack);
+    setPendingVideoUri(null);
+    setRotateMode("idle");
+    resetRingVisuals();
+    setPhase("processing");
+  }
+
+  function retakeRotateVideo() {
+    setPendingVideoUri(null);
+    setRotateMode("idle");
+    resetRingVisuals();
+  }
+
+  async function startRotateRecording() {
+    if (busy || rotateMode === "recording") return;
+    setBusy(true);
+    try {
+      const cam = camPerm?.granted ? camPerm : await requestCamPerm();
+      if (!cam.granted) {
+        Alert.alert(t("profileHub.scanRotatePermissionTitle"), t("profileHub.scanRotatePermissionBody"));
+        return;
+      }
+      recordCancelledRef.current = false;
+      recordStartedRef.current = false;
+      setPendingVideoUri(null);
+      setCameraReady(false);
+      resetRingVisuals();
+      setRotateMode("recording");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (rotateMode !== "recording" || !cameraReady || recordStartedRef.current || !cameraRef.current) return;
+    recordStartedRef.current = true;
+    recordStartedAtRef.current = Date.now();
+    startRingAnimation();
+    cameraRef.current
+      .recordAsync({ maxDuration: ROTATE_DURATION_SEC, mute: true })
+      .then((video) => {
+        stopRingAnimation();
+        if (recordCancelledRef.current) {
+          setRotateMode("idle");
+          resetRingVisuals();
+          return;
+        }
+        const startedAt = recordStartedAtRef.current;
+        const durationSec = startedAt != null ? (Date.now() - startedAt) / 1000 : ROTATE_DURATION_SEC;
+        if (!video?.uri) {
+          Alert.alert(t("profileHub.scanRotatePermissionTitle"), t("profileHub.scanRotatePermissionBody"));
+          setRotateMode("idle");
+          resetRingVisuals();
+          return;
+        }
+        acceptRotateTake(video.uri, durationSec);
+      })
+      .catch((err) => {
+        stopRingAnimation();
+        if (recordCancelledRef.current) {
+          setRotateMode("idle");
+          resetRingVisuals();
+          return;
+        }
+        Alert.alert(
+          t("profileHub.scanRotatePermissionTitle"),
+          err instanceof Error ? err.message : t("profileHub.scanRotatePermissionBody")
+        );
+        setRotateMode("idle");
+        resetRingVisuals();
+        recordStartedRef.current = false;
+        recordStartedAtRef.current = null;
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- start once when camera becomes ready
+  }, [rotateMode, cameraReady]);
+
+  function stopRotateRecording() {
+    if (rotateMode !== "recording") return;
+    cameraRef.current?.stopRecording();
+  }
+
+  function cancelRotateRecording() {
+    recordCancelledRef.current = true;
+    stopRingAnimation();
+    cameraRef.current?.stopRecording();
+    setPendingVideoUri(null);
+    setRotateMode("idle");
+    resetRingVisuals();
+    recordStartedRef.current = false;
+    recordStartedAtRef.current = null;
+    setCameraReady(false);
+  }
+
+  async function pickRotateVideoFromLibrary() {
+    if (busy || rotateMode === "recording" || rotateMode === "review") return;
+    setBusy(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          t("profileHub.scanCaptureLibraryPermissionTitle"),
+          t("profileHub.scanCaptureLibraryPermissionBody")
+        );
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+        allowsEditing: false,
+      });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const asset = result.assets[0];
+      const durationSec =
+        typeof asset.duration === "number" && Number.isFinite(asset.duration)
+          ? asset.duration > 1000
+            ? asset.duration / 1000
+            : asset.duration
+          : ROTATE_DURATION_SEC;
+      acceptRotateTake(asset.uri, durationSec);
+    } finally {
+      setBusy(false);
+    }
   }
 
   const photoSheets = (
@@ -224,11 +608,7 @@ export function BodyScanCaptureFlow({
                 {t(`profileHub.scanCaptureTitle_${STEPS[selectedPhotoIndex]}`)}
               </Text>
             ) : null}
-            <TouchableOpacity
-              style={st.sheetBtn}
-              onPress={() => setThumbSheet("preview")}
-              testID="scan-thumb-view"
-            >
+            <TouchableOpacity style={st.sheetBtn} onPress={() => setThumbSheet("preview")} testID="scan-thumb-view">
               <Text allowFontScaling={false} style={[st.sheetBtnText, { fontFamily: theme.mediumFont }]}>
                 {t("profileHub.scanCaptureView")}
               </Text>
@@ -262,24 +642,28 @@ export function BodyScanCaptureFlow({
 
       <Modal visible={thumbSheet === "preview"} transparent animationType="fade" onRequestClose={() => setThumbSheet("actions")}>
         <Pressable style={st.previewBackdrop} onPress={() => setThumbSheet("actions")} testID="scan-thumb-preview">
-          {selectedUri ? (
-            <Image source={{ uri: selectedUri }} style={st.previewImage} resizeMode="contain" />
-          ) : null}
+          {selectedUri ? <Image source={{ uri: selectedUri }} style={st.previewImage} resizeMode="contain" /> : null}
         </Pressable>
       </Modal>
     </>
   );
 
   if (phase === "processing") {
-    return <BodyScanProcessingScreen onBack={onBack} />;
+    return (
+      <BodyScanProcessingScreen
+        onBack={() => requestLeave(onBack)}
+        scanAssets={scanAssets}
+        onContinue={() => setPhase("modelView")}
+      />
+    );
   }
 
   if (phase === "complete") {
     return (
       <BodyScanCalibrationComplete
-        onBack={onBack}
-        onGoProfile={onGoProfile ?? onDone}
-        onViewElite={onViewElite ?? onDone}
+        onBack={() => requestLeave(onBack)}
+        onGoProfile={() => finishSessionAnd(onGoProfile ?? onDone)}
+        onViewElite={() => finishSessionAnd(onViewElite ?? onDone)}
       />
     );
   }
@@ -287,7 +671,7 @@ export function BodyScanCaptureFlow({
   if (phase === "modelView") {
     return (
       <BodyScanModelViewScreen
-        onBack={onBack}
+        onBack={() => requestLeave(onBack)}
         profile={profile ?? {}}
         onFinish={onFinishResults ?? onDone}
       />
@@ -295,17 +679,18 @@ export function BodyScanCaptureFlow({
   }
 
   if (phase === "rotate") {
+    const recording = rotateMode === "recording";
+    const reviewing = rotateMode === "review";
     const ringSize = 120;
-    // ~half the ring sits on the hero fade; the rest peeks below.
     const ringOverlap = Math.round(ringSize * 0.55);
-    const ringPeek = ringSize - ringOverlap;
+    // Hide the timer on the "happy with this take?" step — no peek space needed.
+    const ringPeek = reviewing ? 0 : ringSize - ringOverlap;
     const titleBlockH = 78;
-    const checklistH = 102;
-    // Prefer one-screen fit; keep full art when possible — small screens can scroll.
+    const checklistH = rotateMode === "idle" ? 102 : 48;
     const chromeH = 56 + 78 + 20 + insets.top + insets.bottom;
     const viewportH = Math.max(320, windowDims.height - chromeH);
     const maxColW = Math.min(360, Math.max(1, windowDims.width - 40));
-    const budget = Math.max(220, viewportH - titleBlockH - checklistH - ringPeek);
+    const budget = Math.max(220, viewportH - titleBlockH - checklistH - ringPeek - 90);
     let heroW = maxColW;
     let heroH = Math.round((heroW * HERO_NATIVE_H) / HERO_NATIVE_W);
     if (heroH > budget) {
@@ -317,23 +702,52 @@ export function BodyScanCaptureFlow({
       t("profileHub.scanRotateTipGuide"),
       t("profileHub.scanRotateTipFull"),
     ];
+
+    const subtitle = recording
+      ? t("profileHub.scanRotateRecordingHint")
+      : reviewing
+        ? t("profileHub.scanRotateReviewTitle")
+        : t("profileHub.scanRotateSubtitle");
+
     return (
       <View style={st.rotateScreen} testID="scan-rotate-screen">
         <ProfileHubTitleBar
           title={t("profileHub.scanRotateTitle")}
           onBack={() => {
-            setStepIndex(STEPS.length - 1);
-            setPhase("capture");
+            if (recording) {
+              cancelRotateRecording();
+              return;
+            }
+            if (reviewing) {
+              requestLeave(onBack);
+              return;
+            }
+            requestLeave(onBack);
           }}
         />
         <Text allowFontScaling={false} style={[st.rotateSubtitle, { fontFamily: theme.regularFont }]}>
-          {t("profileHub.scanRotateSubtitle")}
+          {subtitle}
         </Text>
 
         <View style={[st.rotateColumn, { width: heroW }]}>
           <View style={[st.rotateHeroStack, { width: heroW, height: heroH + ringPeek }]}>
             <View style={[st.rotateHero, { width: heroW, height: heroH }]} testID="scan-rotate-hero">
-              <Image source={ROTATE_HERO} style={{ width: heroW, height: heroH }} resizeMode="cover" />
+              {recording ? (
+                <CameraView
+                  ref={cameraRef}
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  mode="video"
+                  mute
+                  onCameraReady={() => setCameraReady(true)}
+                  onMountError={(e) => {
+                    Alert.alert(t("profileHub.scanRotatePermissionTitle"), e.message);
+                    cancelRotateRecording();
+                  }}
+                />
+              ) : (
+                <Image source={ROTATE_HERO} style={{ width: heroW, height: heroH }} resizeMode="cover" />
+              )}
               <LinearGradient
                 colors={["rgba(3,10,23,0)", "rgba(3,10,23,0.35)", "#030A17"]}
                 locations={[0.5, 0.72, 1]}
@@ -341,20 +755,83 @@ export function BodyScanCaptureFlow({
                 pointerEvents="none"
               />
             </View>
-            <View style={[st.rotateRingWrap, { top: heroH - ringOverlap }]}>
-              <BodyScanRotateRing seconds={12} progress={0.78} size={ringSize} />
-            </View>
+            {reviewing ? null : (
+              <View style={[st.rotateRingWrap, { top: heroH - ringOverlap }]}>
+                <BodyScanRotateRing
+                  seconds={recording ? ringSeconds : ROTATE_DURATION_SEC}
+                  progress={1}
+                  animatedProgress={recording ? ringProgressAnim : undefined}
+                  size={ringSize}
+                />
+              </View>
+            )}
           </View>
 
-          <View style={st.rotateChecklist} testID="scan-rotate-checklist">
-            {rotateTips.map((line) => (
-              <View key={line} style={st.rotateTipRow}>
-                <Image source={CHECKLIST_TICK} style={st.rotateTipTick} resizeMode="contain" />
-                <Text allowFontScaling={false} style={[st.rotateTipText, { fontFamily: theme.mediumFont }]}>
-                  {line}
-                </Text>
-              </View>
-            ))}
+          {rotateMode === "idle" ? (
+            <View style={st.rotateChecklist} testID="scan-rotate-checklist">
+              {rotateTips.map((line) => (
+                <View key={line} style={st.rotateTipRow}>
+                  <Image source={CHECKLIST_TICK} style={st.rotateTipTick} resizeMode="contain" />
+                  <Text allowFontScaling={false} style={[st.rotateTipText, { fontFamily: theme.mediumFont }]}>
+                    {line}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          <View style={st.rotateActions}>
+            {recording ? (
+              <GlowButton
+                label={t("profileHub.scanRotateStop")}
+                onPress={stopRotateRecording}
+                variant="accent"
+                testID="scan-rotate-stop"
+                style={{ alignSelf: "stretch" }}
+              />
+            ) : reviewing ? (
+              <>
+                <GlowButton
+                  label={t("profileHub.scanRotateLooksGood")}
+                  onPress={confirmRotateLooksGood}
+                  variant="accent"
+                  testID="scan-rotate-looks-good"
+                  style={{ alignSelf: "stretch" }}
+                />
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={retakeRotateVideo}
+                  style={st.rotateUploadBtn}
+                  testID="scan-rotate-retake"
+                >
+                  <Text allowFontScaling={false} style={[st.rotateUploadText, { fontFamily: theme.mediumFont }]}>
+                    {t("profileHub.scanRotateRetake")}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <GlowButton
+                  label={t("profileHub.scanRotateStart")}
+                  onPress={() => void startRotateRecording()}
+                  variant="accent"
+                  disabled={busy}
+                  testID="scan-rotate-start"
+                  style={{ alignSelf: "stretch" }}
+                />
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  disabled={busy}
+                  onPress={() => void pickRotateVideoFromLibrary()}
+                  style={st.rotateUploadBtn}
+                  testID="scan-rotate-upload"
+                >
+                  <Text allowFontScaling={false} style={[st.rotateUploadText, { fontFamily: theme.mediumFont }]}>
+                    {t("profileHub.scanRotatePickVideo")}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </View>
       </View>
@@ -364,7 +841,7 @@ export function BodyScanCaptureFlow({
   if (phase === "review") {
     return (
       <View>
-        <ProfileHubTitleBar title={title} onBack={onBack} />
+        <ProfileHubTitleBar title={title} onBack={() => requestLeave(onBack)} />
         <Text allowFontScaling={false} style={[st.reviewBody, { fontFamily: theme.regularFont }]}>
           {t("profileHub.scanCaptureReviewBody")}
         </Text>
@@ -402,7 +879,7 @@ export function BodyScanCaptureFlow({
 
   return (
     <View>
-      <ProfileHubTitleBar title={title} onBack={onBack} />
+      <ProfileHubTitleBar title={title} onBack={() => requestLeave(onBack)} />
 
       <View style={st.rail} testID="scan-capture-rail">
         <View style={st.railLine} />
@@ -478,7 +955,22 @@ export function BodyScanCaptureFlow({
         >
           <Image source={SHUTTER} style={st.shutter} resizeMode="contain" />
         </TouchableOpacity>
-        <View style={st.thumbSpacer} />
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => void pickPhotoFromLibrary()}
+          disabled={busy}
+          style={st.libraryHit}
+          testID="scan-capture-library"
+          accessibilityRole="button"
+          accessibilityLabel={t("profileHub.scanCapturePickLibrary")}
+        >
+          <View style={st.libraryBtn}>
+            <Ionicons name="images-outline" size={22} color="#86A7D2" />
+            <Text allowFontScaling={false} style={[st.libraryLabel, { fontFamily: theme.mediumFont }]}>
+              {t("profileHub.scanCapturePickLibrary")}
+            </Text>
+          </View>
+        </TouchableOpacity>
       </View>
 
       {photoSheets}
@@ -517,7 +1009,6 @@ const st = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  // Solid #07256D fill so the rail line never shows through; cyan border + glow sit on top.
   railDotActive: {
     backgroundColor: "#07256D",
     borderWidth: 2,
@@ -546,7 +1037,6 @@ const st = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
-  // Figma tip tile: 370×44, radius 20, pad 10, gap 10, same inset glow as hub rows.
   tipBanner: {
     alignSelf: "center",
     width: "100%",
@@ -583,7 +1073,9 @@ const st = StyleSheet.create({
     paddingHorizontal: 8,
   },
   thumbWrap: { width: 56, height: 56 },
-  thumbSpacer: { width: 56, height: 56 },
+  libraryHit: { width: 56, alignItems: "center", justifyContent: "center" },
+  libraryBtn: { alignItems: "center", gap: 2 },
+  libraryLabel: { fontSize: 11, color: "#86A7D2" },
   thumb: {
     width: 56,
     height: 56,
@@ -677,7 +1169,6 @@ const st = StyleSheet.create({
   },
   reviewEmpty: { opacity: 0.4 },
   reviewLabel: { fontSize: 13, color: "#A9C1F5" },
-  // Prefer one-screen fit; scroll still works on short devices. Ring overlays the hero fade.
   rotateScreen: {
     width: "100%",
   },
@@ -714,7 +1205,6 @@ const st = StyleSheet.create({
     marginTop: 14,
     width: "100%",
     gap: 12,
-    // Ticks share the hero's left edge (no extra inset).
     paddingHorizontal: 0,
   },
   rotateTipRow: {
@@ -724,4 +1214,19 @@ const st = StyleSheet.create({
   },
   rotateTipTick: { width: 22, height: 22 },
   rotateTipText: { flex: 1, fontSize: 15, color: "#FFFFFF" },
+  rotateActions: {
+    marginTop: 18,
+    width: "100%",
+    gap: 12,
+  },
+  rotateUploadBtn: {
+    alignSelf: "center",
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  rotateUploadText: {
+    fontSize: 14,
+    color: "#86A7D2",
+    textDecorationLine: "underline",
+  },
 });

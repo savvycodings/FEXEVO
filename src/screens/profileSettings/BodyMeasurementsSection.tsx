@@ -191,9 +191,6 @@ export function BodyMeasurementsSection({
   onSaveRemote,
   onExtrasSaved,
   onStartCapture,
-  onSkipPostPhotos,
-  onSkipProcessing,
-  onSkipModelView,
   renderFooter,
 }: {
   /** Which tab to open on (Athlete Calibration links straight to 3D Scan). */
@@ -206,14 +203,8 @@ export function BodyMeasurementsSection({
   onExtrasSaved?: () => void;
   /** Saves height / weight to the account; resolves to an error message or null. */
   onSaveRemote: (changes: { heightCm?: number; weightKg?: number }) => Promise<string | null>;
-  /** Opens the Front → Right → Back → Left capture flow. */
+  /** Opens the real 3D Body Scan intro (Get Started). */
   onStartCapture?: () => void;
-  /** TEMP session helper: skip capture and open the rotate screen. Remove before shipping. */
-  onSkipPostPhotos?: () => void;
-  /** TEMP session helper: open static Processing UI. Remove before shipping. */
-  onSkipProcessing?: () => void;
-  /** TEMP session helper: open static 3D Model View. Remove before shipping. */
-  onSkipModelView?: () => void;
   /** Screen-owned footer (back + primary) so this matches the other Profile Edit sections. */
   renderFooter: (args: { label: string; onPress: () => void; saving: boolean; disabled?: boolean }) => React.ReactNode;
 }) {
@@ -307,10 +298,6 @@ export function BodyMeasurementsSection({
 
   return (
     <View>
-      <Text allowFontScaling={false} style={[st.intro, { fontFamily: theme.regularFont }]}>
-        {t(mode === "scan" ? "profileHub.scanIntro" : "profileHub.bodyIntro")}
-      </Text>
-
       <SegmentedPills<"manual" | "scan">
         variant="flat"
         options={[
@@ -325,17 +312,12 @@ export function BodyMeasurementsSection({
       />
 
       {mode === "scan" ? (
-        <BodyScanPanel
-          renderFooter={renderFooter}
-          onStartCapture={onStartCapture}
-          onSkipPostPhotos={onSkipPostPhotos}
-          onSkipProcessing={onSkipProcessing}
-          onSkipModelView={onSkipModelView}
-        />
+        <BodyScanPanel renderFooter={renderFooter} onStartCapture={onStartCapture} />
       ) : (
         <>
           <SegmentedPills<System>
             variant="flat"
+            nested
             role="radio"
             options={[
               { key: "metric", label: t("profileHub.unitMetric"), testID: "body-units-metric" },
@@ -442,18 +424,9 @@ const SCAN_TIPS: { key: keyof typeof SCAN_TIP_ICONS }[] = [
 function BodyScanPanel({
   renderFooter,
   onStartCapture,
-  onSkipPostPhotos,
-  onSkipProcessing,
-  onSkipModelView,
 }: {
   renderFooter: (args: { label: string; onPress: () => void; saving: boolean; disabled?: boolean }) => React.ReactNode;
   onStartCapture?: () => void;
-  /** TEMP session helper — remove before shipping. */
-  onSkipPostPhotos?: () => void;
-  /** TEMP session helper — remove before shipping. */
-  onSkipProcessing?: () => void;
-  /** TEMP session helper — remove before shipping. */
-  onSkipModelView?: () => void;
 }) {
   const { t } = useTranslation();
   const { theme } = useContext(ThemeContext);
@@ -462,6 +435,7 @@ function BodyScanPanel({
     <View>
       <SegmentedPills<ScanView>
         variant="flat"
+        nested
         options={[
           { key: "front", label: t("profileHub.scanFront"), testID: "scan-view-front" },
           { key: "side", label: t("profileHub.scanSide"), testID: "scan-view-side" },
@@ -497,44 +471,6 @@ function BodyScanPanel({
         saving: false,
         disabled: !onStartCapture,
       })}
-
-      {/* TEMP: skip helpers while building later steps. Remove before shipping. */}
-      {onSkipPostPhotos ? (
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={onSkipPostPhotos}
-          style={st.tempSkipBtn}
-          testID="scan-skip-post-photos"
-        >
-          <Text allowFontScaling={false} style={[st.tempSkipText, { fontFamily: theme.mediumFont }]}>
-            Post photos
-          </Text>
-        </TouchableOpacity>
-      ) : null}
-      {onSkipProcessing ? (
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={onSkipProcessing}
-          style={st.tempSkipBtn}
-          testID="scan-skip-processing"
-        >
-          <Text allowFontScaling={false} style={[st.tempSkipText, { fontFamily: theme.mediumFont }]}>
-            Processing
-          </Text>
-        </TouchableOpacity>
-      ) : null}
-      {onSkipModelView ? (
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={onSkipModelView}
-          style={st.tempSkipBtn}
-          testID="scan-skip-model-view"
-        >
-          <Text allowFontScaling={false} style={[st.tempSkipText, { fontFamily: theme.mediumFont }]}>
-            3D Model View
-          </Text>
-        </TouchableOpacity>
-      ) : null}
     </View>
   );
 }
@@ -777,18 +713,6 @@ const st = StyleSheet.create({
   },
   tipIcon: { width: 24, height: 24, flexShrink: 0 },
   tipText: { flex: 1, fontSize: 14, lineHeight: 18, color: "#FFFFFF" },
-  // TEMP session skip — remove with onSkipPostPhotos before shipping.
-  tempSkipBtn: {
-    alignSelf: "center",
-    marginTop: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-  },
-  tempSkipText: {
-    fontSize: 14,
-    color: "#86A7D2",
-    textDecorationLine: "underline",
-  },
   overlay: { flex: 1, backgroundColor: "rgba(1, 7, 25, 0.78)", justifyContent: "center", paddingHorizontal: 18 },
   modalCard: { borderRadius: 24, borderWidth: 1, borderColor: PG.border, padding: 18, gap: 14 },
   modalHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

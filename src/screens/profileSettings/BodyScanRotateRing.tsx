@@ -1,5 +1,5 @@
-import React, { useContext } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import React, { useContext, useMemo } from "react";
+import { Animated, StyleSheet, Text, View } from "react-native";
 import Svg, {
   Circle,
   Defs,
@@ -10,22 +10,28 @@ import Svg, {
 } from "react-native-svg";
 import { ThemeContext } from "../../context";
 
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
 const SIZE = 132;
 const STROKE = 10;
 const R = (SIZE - STROKE) / 2 - 4;
 
 /**
- * Static 12s ring matching the Figma blue-circle asset.
- * SVG so progress / seconds can be animated later via props.
+ * Countdown ring for the 360° rotate capture.
+ * `progress` / `animatedProgress` = remaining fraction (1 = full, 0 = empty).
+ * Pass `animatedProgress` during recording for a smooth anti-clockwise drain.
  */
 export function BodyScanRotateRing({
-  seconds = 12,
-  progress = 0.78,
+  seconds = 15,
+  progress = 1,
+  animatedProgress,
   size = SIZE,
 }: {
   seconds?: number;
-  /** 0–1 filled arc (clockwise from 12 o'clock). */
+  /** 0–1 remaining arc (1 = full ring at start). Used when not animating. */
   progress?: number;
+  /** Live Animated.Value (1→0) for sub-frame-smooth arc during recording. */
+  animatedProgress?: Animated.Value;
   size?: number;
 }) {
   const { theme } = useContext(ThemeContext);
@@ -34,14 +40,37 @@ export function BodyScanRotateRing({
   const r = R * scale;
   const c = 2 * Math.PI * r;
   const center = size / 2;
-  const filled = Math.max(0, Math.min(1, progress));
-  const dashOffset = c * (1 - filled);
+  const live = animatedProgress != null;
 
-  // Leading knob at end of arc (clockwise from 12 o'clock).
+  const filled = Math.max(0, Math.min(1, progress));
+  const staticDashOffset = c * (1 - filled);
+
+  const animatedDashOffset = useMemo(() => {
+    if (!animatedProgress) return null;
+    return animatedProgress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [c, 0],
+      extrapolate: "clamp",
+    });
+  }, [animatedProgress, c]);
+
+  // Leading knob only for static/idle frames (animated trig would force React re-renders).
   const theta = -Math.PI / 2 + filled * 2 * Math.PI;
   const knobX = center + r * Math.cos(theta);
   const knobY = center + r * Math.sin(theta);
   const knobR = 5.5 * scale;
+  const showKnob = !live && filled > 0.001;
+
+  const bloomProps = live
+    ? {
+        strokeDasharray: `${c} ${c}` as const,
+        strokeDashoffset: animatedDashOffset!,
+      }
+    : {
+        strokeDasharray: `${c} ${c}` as const,
+        strokeDashoffset: staticDashOffset,
+      };
+  const Arc = live ? AnimatedCircle : Circle;
 
   return (
     <View style={[st.wrap, { width: size, height: size }]} testID="scan-rotate-ring">
@@ -67,38 +96,42 @@ export function BodyScanRotateRing({
             strokeWidth={stroke}
             fill="transparent"
           />
-          {/* Soft outer bloom */}
-          <Circle
-            cx={center}
-            cy={center}
-            r={r}
-            stroke="url(#scanRotateArc)"
-            strokeWidth={stroke + 8 * scale}
-            strokeOpacity={0.22}
-            strokeLinecap="round"
-            strokeDasharray={`${c} ${c}`}
-            strokeDashoffset={dashOffset}
-            fill="transparent"
-          />
-          <Circle
-            cx={center}
-            cy={center}
-            r={r}
-            stroke="url(#scanRotateArc)"
-            strokeWidth={stroke}
-            strokeLinecap="round"
-            strokeDasharray={`${c} ${c}`}
-            strokeDashoffset={dashOffset}
-            fill="transparent"
-          />
+          {live || filled > 0 ? (
+            <>
+              <Arc
+                cx={center}
+                cy={center}
+                r={r}
+                stroke="url(#scanRotateArc)"
+                strokeWidth={stroke + 8 * scale}
+                strokeOpacity={0.22}
+                strokeLinecap="round"
+                fill="transparent"
+                {...bloomProps}
+              />
+              <Arc
+                cx={center}
+                cy={center}
+                r={r}
+                stroke="url(#scanRotateArc)"
+                strokeWidth={stroke}
+                strokeLinecap="round"
+                fill="transparent"
+                {...bloomProps}
+              />
+            </>
+          ) : null}
         </G>
-        {/* Knob glow + core (not rotated — positioned in view coords) */}
-        <Circle cx={knobX} cy={knobY} r={knobR * 2.2} fill="url(#scanRotateKnobGlow)" />
-        <Circle cx={knobX} cy={knobY} r={knobR} fill="#FFFFFF" />
+        {showKnob ? (
+          <>
+            <Circle cx={knobX} cy={knobY} r={knobR * 2.2} fill="url(#scanRotateKnobGlow)" />
+            <Circle cx={knobX} cy={knobY} r={knobR} fill="#FFFFFF" />
+          </>
+        ) : null}
       </Svg>
       <View style={st.center} pointerEvents="none">
         <Text allowFontScaling={false} style={[st.seconds, { fontFamily: theme.semiBoldFont }]}>
-          {`${seconds}s`}
+          {`${Math.max(0, seconds)}s`}
         </Text>
       </View>
     </View>
