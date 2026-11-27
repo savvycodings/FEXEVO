@@ -42,12 +42,14 @@ import { useContactJoints, type ContactJoint, type DetailJoint, type JointReadin
 import { kineticChainTiming } from '../../lib/kineticChain'
 import { poseAngle } from '../../lib/poseJointAngles'
 import { nearestPoseByFrame, type PoseFrameRow } from '../../lib/techniquePose'
+import { useSessionData } from '../../context/SessionDataContext'
 import { JointDetailView } from './JointDetailView'
 import { KineticChainTimingView } from './KineticChainTiming'
-import { PlayableClip } from './PlayableClip'
 import { BodyPartIcon, BodyPartRail, BODY_RAIL_GAP, BODY_RAIL_W, type BodyPartId } from './BodyPartRail'
 import { dominantSide } from './movementTimeline'
 import { orbitFraction, type OrbitPreset } from './orbitPresets'
+import { figureGender, Smart3DModels, type FigureView } from './Smart3DModels'
+import { idealMotionTrack, playerMotionTrack } from './smart3dMotion'
 
 const ICON_YOUR_SHOT = require('../../../assets/aicoach/analysis/shot-vs-ideal/your-shot.svg')
 const ICON_IDEAL = require('../../../assets/aicoach/analysis/shot-vs-ideal/ideal-form.svg')
@@ -408,51 +410,33 @@ function OverlayProOrbit({
   )
 }
 
-/** Side-by-side Compare card — header + playable orbit (Figma 6196:105249). */
-function CompareCard({
-  video,
-  image,
+/** GLB figure turn for each Overlay view button. */
+const PRESET_YAW: Record<OrbitPreset, number> = {
+  view: -Math.PI / 5,
+  front: 0,
+  side: -Math.PI / 2,
+}
+
+/** Compare card header half — Ideal Form left, Your Shot right (Figma 6196:105249). */
+function CompareHead({
   label,
   accent,
   headerBg,
   icon,
-  testID,
-  emptyText,
   fontFamily,
 }: {
-  video: string | null
-  image: string | null
   label: string
   accent: string
   headerBg: string
   icon: number
-  testID: string
-  emptyText: string
   fontFamily?: string
 }) {
   return (
-    <View style={[styles.compareCard, { borderColor: accent }]} testID={testID}>
-      <View style={[styles.compareCardHead, { backgroundColor: headerBg, borderBottomColor: accent }]}>
-        <LocalSvgAsset assetModule={icon} width={24} height={24} />
-        <Text allowFontScaling={false} numberOfLines={1} style={[styles.compareCardTitle, { fontFamily }]}>
-          {label}
-        </Text>
-      </View>
-      <View style={styles.compareCardBody}>
-        {video || image ? (
-          video ? (
-            <PlayableClip uri={video} testID={`${testID}-clip`} accent="transparent" />
-          ) : (
-            <Image source={{ uri: image! }} resizeMode="cover" style={StyleSheet.absoluteFill} />
-          )
-        ) : (
-          <View style={styles.compareEmpty}>
-            <Text allowFontScaling={false} style={[styles.compareEmptyText, { fontFamily }]}>
-              {emptyText}
-            </Text>
-          </View>
-        )}
-      </View>
+    <View style={[styles.compareCardHead, { backgroundColor: headerBg, borderBottomColor: accent }]}>
+      <LocalSvgAsset assetModule={icon} width={24} height={24} />
+      <Text allowFontScaling={false} numberOfLines={1} style={[styles.compareCardTitle, { fontFamily }]}>
+        {label}
+      </Text>
     </View>
   )
 }
@@ -489,6 +473,27 @@ export function Smart3DView({
     () => (poseFrames?.length ? kineticChainTiming(poseFrames, impactFrame, fps, dominantSide(poseFrames)) : null),
     [poseFrames, impactFrame, fps]
   )
+  const { profileGender } = useSessionData()
+  const gender = figureGender(profileGender)
+  const motion = useMemo(() => {
+    const side = poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
+    const player = playerMotionTrack(poseFrames, impactFrame, fps, side)
+    return { player, ideal: idealMotionTrack(side, player?.contactAt) }
+  }, [poseFrames, impactFrame, fps])
+  /** Turn shared by the Compare and Overlay figures. */
+  const figureView = useRef<FigureView>({ target: 0, shown: 0 })
+  const [modelPreset, setModelPreset] = useState<OrbitPreset>('front')
+  // Compare and Overlay open square to the camera.
+  useEffect(() => {
+    figureView.current = { target: 0, shown: 0 }
+    setModelPreset('front')
+  }, [uiLayer])
+  const pickModelPreset = (id: OrbitPreset) => {
+    setModelPreset(id)
+    const v = figureView.current
+    const goal = PRESET_YAW[id]
+    v.target = goal + 2 * Math.PI * Math.round((v.target - goal) / (2 * Math.PI))
+  }
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 })
   const videoRef = useRef<Video>(null)
@@ -1187,6 +1192,8 @@ export function Smart3DView({
   /** Overlay only shows orbit when ready; Player/Pro keep scrubbing their own clip. */
   const pictureUri = layer === 'overlay' ? (reveal ? playbackUri : null) : playbackUri
   const canOverlayViews = layer === 'overlay' && Boolean(hologram.orbitVideo || hologram.image)
+  /** Overlay shows the GLB figures stacked instead of the two orbit clips. */
+  const overlayModels: boolean = layer === 'overlay'
 
   return (
     <View style={styles.screen}>
@@ -1218,28 +1225,31 @@ export function Smart3DView({
           showsVerticalScrollIndicator={false}
           testID="smart3d-compare"
         >
-          <View style={styles.compareVideos}>
-            <CompareCard
-              video={hologram.orbitVideo}
-              image={hologram.image}
-              label={t('analysis.yourShot')}
-              accent={COMPARE_YOU}
-              headerBg="rgba(0, 72, 255, 0.25)"
-              icon={ICON_YOUR_SHOT}
-              testID="smart3d-compare-you"
-              emptyText={t('analysis.smart3dViewBuilding')}
-              fontFamily={theme.mediumFont}
-            />
-            <CompareCard
-              video={hologram.proOrbitVideo}
-              image={hologram.proImage}
-              label={t('analysis.idealForm')}
-              accent={COMPARE_IDEAL}
-              headerBg="rgba(255, 255, 255, 0.1)"
-              icon={ICON_IDEAL}
-              testID="smart3d-compare-ideal"
-              emptyText={proFailed ? t('analysis.smart3dProMissing') : t('analysis.smart3dViewBuilding')}
-              fontFamily={theme.mediumFont}
+          <View style={styles.compareCard} testID="smart3d-compare-models">
+            <View style={styles.compareHeads}>
+              <CompareHead
+                label={t('analysis.idealForm')}
+                accent={COMPARE_IDEAL}
+                headerBg="rgba(255, 255, 255, 0.1)"
+                icon={ICON_IDEAL}
+                fontFamily={theme.mediumFont}
+              />
+              <CompareHead
+                label={t('analysis.yourShot')}
+                accent={COMPARE_YOU}
+                headerBg="rgba(0, 72, 255, 0.25)"
+                icon={ICON_YOUR_SHOT}
+                fontFamily={theme.mediumFont}
+              />
+            </View>
+            <Smart3DModels
+              arrangement="side"
+              gender={gender}
+              playerTrack={motion.player}
+              idealTrack={motion.ideal}
+              view={figureView}
+              style={styles.compareCanvas}
+              testID="smart3d-compare-glb"
             />
           </View>
 
@@ -1316,6 +1326,36 @@ export function Smart3DView({
         onSelect={pressPart}
         testIDPrefix="smart3d-part"
       />
+      {overlayModels ? (
+        <Smart3DModels
+          arrangement="stack"
+          gender={gender}
+          playerTrack={motion.player}
+          idealTrack={motion.ideal}
+          view={figureView}
+          style={styles.overlayCanvas}
+          fill
+          testID="smart3d-overlay-glb"
+        >
+          <View style={styles.overlayLegend} pointerEvents="none">
+            <View style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: '#D9DEE8' }]} />
+              <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.idealForm')}
+              </Text>
+            </View>
+            <View style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: '#3D7BFF' }]} />
+              <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.yourShot')}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.presetColumn} pointerEvents="box-none">
+            <SmartViewPresets value={modelPreset} onChange={pickModelPreset} />
+          </View>
+        </Smart3DModels>
+      ) : (
       <View
         collapsable={false}
         style={styles.stage}
@@ -1579,6 +1619,7 @@ export function Smart3DView({
           </View>
         ) : null}
       </View>
+      )}
       </View>
       )}
       </View>
@@ -1816,17 +1857,28 @@ const styles = StyleSheet.create({
   viewChipText: { color: '#FFFFFF', fontSize: 9 },
   compareScroll: { flex: 1, minHeight: 0 },
   compareContent: { gap: 10 },
-  compareVideos: { flexDirection: 'row', gap: 10, alignItems: 'stretch' },
   compareCard: {
-    flex: 1,
-    minWidth: 0,
-    height: 290,
     borderRadius: 20,
     borderWidth: 2,
+    borderColor: COMPARE_YOU,
     overflow: 'hidden',
     backgroundColor: '#030A17',
+    paddingBottom: 12,
   },
+  compareHeads: { flexDirection: 'row' },
+  compareCanvas: { height: 320 },
+  overlayCanvas: {
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: '#0066FF',
+  },
+  overlayLegend: { position: 'absolute', left: 10, top: 10, gap: 6, zIndex: 40 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  legendText: { color: '#FFFFFF', fontSize: 11 },
   compareCardHead: {
+    flex: 1,
+    minWidth: 0,
     height: 46,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1836,14 +1888,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2,
   },
   compareCardTitle: { color: '#FFFFFF', fontSize: 13 },
-  compareCardBody: { flex: 1, minHeight: 0, backgroundColor: '#030A17' },
-  compareEmpty: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  compareEmptyText: { color: '#BFE6FF', fontSize: 12, lineHeight: 16, textAlign: 'center' },
   fixSection: {
     borderRadius: 20,
     borderWidth: 1,

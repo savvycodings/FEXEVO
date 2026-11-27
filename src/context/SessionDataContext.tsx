@@ -65,6 +65,8 @@ type SessionDataContextValue = {
   profileImageUri: string | null
   /** Saved `profile.areaLocation` (country name or ISO code); drives the shield flag. */
   profileAreaLocation: string | null
+  /** Saved `profile.gender` (Male / Female / Other / Prefer not to say). */
+  profileGender: string | null
   coachStudentRole: CoachStudentRole
   viewerIsCoach: boolean
   /** True after cache or `/profile/me` has resolved coach vs student role. */
@@ -120,6 +122,7 @@ export function SessionDataProvider({
   const [profileName, setProfileName] = useState<string | null>(null)
   const [profileImageUri, setProfileImageUri] = useState<string | null>(null)
   const [profileAreaLocation, setProfileAreaLocation] = useState<string | null>(null)
+  const [profileGender, setProfileGender] = useState<string | null>(null)
   const [coachStudentRole, setCoachStudentRole] = useState<CoachStudentRole>('none')
   const [profileRoleLoaded, setProfileRoleLoaded] = useState(false)
   const [overallPillarScore, setOverallPillarScore] = useState<number | null>(null)
@@ -302,6 +305,8 @@ export function SessionDataProvider({
       setProfileImageUri(profileImageToAbsoluteUri(body.user.image))
       const area = body.profile?.areaLocation
       setProfileAreaLocation(typeof area === 'string' && area.trim() ? area.trim() : null)
+      const gender = body.profile?.gender
+      setProfileGender(typeof gender === 'string' && gender.trim() ? gender.trim() : null)
       const role =
         body.profile != null
           ? normalizeCoachStudentRole(body.profile.coachStudentRole)
@@ -346,6 +351,8 @@ export function SessionDataProvider({
     if (typeof area === 'string' && area.trim()) {
       setProfileAreaLocation(area.trim())
     }
+    const gender = cached?.profile?.gender
+    if (typeof gender === 'string' && gender.trim()) setProfileGender(gender.trim())
   }, [])
 
   const invalidate = useCallback(() => {
@@ -421,6 +428,7 @@ export function SessionDataProvider({
       profileName,
       profileImageUri,
       profileAreaLocation,
+      profileGender,
       coachStudentRole,
       viewerIsCoach,
       profileRoleLoaded,
@@ -455,6 +463,7 @@ export function SessionDataProvider({
       profileName,
       profileImageUri,
       profileAreaLocation,
+      profileGender,
       coachStudentRole,
       viewerIsCoach,
       profileRoleLoaded,
