@@ -195,6 +195,8 @@ type Props = {
   style?: StyleProp<ViewStyle>
   /** Grow to the parent's height instead of the canvas style's. */
   fill?: boolean
+  /** Hide the built-in rotate / play row (parent chrome owns playback). */
+  hideControls?: boolean
   /** Drawn over the canvas (labels, view presets). */
   children?: ReactNode
   testID?: string
@@ -204,7 +206,18 @@ type Props = {
  * Ideal Form and the player as GLB figures. Dragging sideways or the arrow buttons turn both
  * together; Play runs both through the swing to contact and the follow-through.
  */
-export function Smart3DModels({ arrangement, gender, playerTrack, idealTrack, view, style, fill = false, children, testID }: Props) {
+export function Smart3DModels({
+  arrangement,
+  gender,
+  playerTrack,
+  idealTrack,
+  view,
+  style,
+  fill = false,
+  hideControls = false,
+  children,
+  testID,
+}: Props) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const clock = useRef<Clock>({ t: 0, playing: false })
@@ -330,36 +343,38 @@ export function Smart3DModels({ arrangement, gender, playerTrack, idealTrack, vi
         ) : null}
         {children}
       </View>
-      <View style={styles.controls}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Rotate left"
-          testID={testID ? `${testID}-rotate-left` : undefined}
-          onPress={() => turn(-1)}
-          style={styles.ctrl}
-        >
-          <MaterialCommunityIcons name="rotate-left" size={22} color={UI.text} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause' : 'Play'}
-          testID={testID ? `${testID}-play` : undefined}
-          onPress={togglePlay}
-          disabled={loading}
-          style={[styles.ctrl, styles.play, loading && styles.ctrlOff]}
-        >
-          <Ionicons name={playing ? 'pause' : 'play'} size={24} color="#FFFFFF" />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Rotate right"
-          testID={testID ? `${testID}-rotate-right` : undefined}
-          onPress={() => turn(1)}
-          style={styles.ctrl}
-        >
-          <MaterialCommunityIcons name="rotate-right" size={22} color={UI.text} />
-        </Pressable>
-      </View>
+      {hideControls ? null : (
+        <View style={styles.controls}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Rotate left"
+            testID={testID ? `${testID}-rotate-left` : undefined}
+            onPress={() => turn(-1)}
+            style={styles.ctrl}
+          >
+            <MaterialCommunityIcons name="rotate-left" size={22} color={UI.text} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={playing ? 'Pause' : 'Play'}
+            testID={testID ? `${testID}-play` : undefined}
+            onPress={togglePlay}
+            disabled={loading}
+            style={[styles.ctrl, styles.play, loading && styles.ctrlOff]}
+          >
+            <Ionicons name={playing ? 'pause' : 'play'} size={24} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Rotate right"
+            testID={testID ? `${testID}-rotate-right` : undefined}
+            onPress={() => turn(1)}
+            style={styles.ctrl}
+          >
+            <MaterialCommunityIcons name="rotate-right" size={22} color={UI.text} />
+          </Pressable>
+        </View>
+      )}
     </View>
   )
 }

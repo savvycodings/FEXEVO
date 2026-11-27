@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { ThemeContext } from '../../context'
+import { useSessionData } from '../../context/SessionDataContext'
 import { TechniqueAnalysisVideoPanel } from '../../components/TechniqueAnalysisVideoPanel'
 import { LinearGradient } from 'expo-linear-gradient'
 import { SELECTED_GLOW, UI } from '../../components/ui'
@@ -200,6 +201,8 @@ export function ViewAnglesPage({
 }: Props) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
+  const { profileDominantHand } = useSessionData()
+  const railOnRight = profileDominantHand === 'right'
   const contact = useContactJoints(analysisId)
   const [joint, setJoint] = useState<ViewJoint>('shoulder')
   const [mode, setMode] = useState<Mode>('angles')
@@ -347,7 +350,7 @@ export function ViewAnglesPage({
 
   return (
     <View style={styles.page} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
-      <View style={styles.stageRow}>
+      <View style={[styles.stageRow, railOnRight && styles.stageRowRailRight]}>
         <BodyPartRail
           selected={joint}
           severityByPart={severityByJoint}
@@ -378,7 +381,7 @@ export function ViewAnglesPage({
               accessibilityLabel={t('analysis.viewAnglesPage.fullscreen')}
               onPress={() => setFullscreen(true)}
               hitSlop={8}
-              style={styles.fullscreenBtn}
+              style={[styles.fullscreenBtn, railOnRight ? { left: 8 } : { right: 8 }]}
             >
               <MaterialCommunityIcons name="arrow-expand-all" size={16} color={UI.text} />
             </Pressable>
@@ -637,6 +640,7 @@ const HOUSING_BG = '#041641'
 const styles = StyleSheet.create({
   page: { alignSelf: 'stretch', gap: 12 },
   stageRow: { flexDirection: 'row', gap: GAP, alignItems: 'flex-start' },
+  stageRowRailRight: { flexDirection: 'row-reverse' },
   jointBadge: {
     backgroundColor: 'rgba(0, 72, 255, 0.35)',
     alignItems: 'center',
@@ -660,7 +664,6 @@ const styles = StyleSheet.create({
   fullscreenBtn: {
     position: 'absolute',
     top: 8,
-    right: 8,
     width: 30,
     height: 30,
     borderRadius: 15,

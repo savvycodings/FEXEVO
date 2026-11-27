@@ -67,6 +67,8 @@ type SessionDataContextValue = {
   profileAreaLocation: string | null
   /** Saved `profile.gender` (Male / Female / Other / Prefer not to say). */
   profileGender: string | null
+  /** Saved `profile.dominantHand` (`left` | `right`) — drives body-rail thumb side. */
+  profileDominantHand: 'left' | 'right' | null
   coachStudentRole: CoachStudentRole
   viewerIsCoach: boolean
   /** True after cache or `/profile/me` has resolved coach vs student role. */
@@ -123,6 +125,7 @@ export function SessionDataProvider({
   const [profileImageUri, setProfileImageUri] = useState<string | null>(null)
   const [profileAreaLocation, setProfileAreaLocation] = useState<string | null>(null)
   const [profileGender, setProfileGender] = useState<string | null>(null)
+  const [profileDominantHand, setProfileDominantHand] = useState<'left' | 'right' | null>(null)
   const [coachStudentRole, setCoachStudentRole] = useState<CoachStudentRole>('none')
   const [profileRoleLoaded, setProfileRoleLoaded] = useState(false)
   const [overallPillarScore, setOverallPillarScore] = useState<number | null>(null)
@@ -289,9 +292,15 @@ export function SessionDataProvider({
           coachStudentRole?: string | null
           username?: string | null
           gender?: string | null
+          dominantHand?: string | null
+          courtSide?: string | null
           level?: string | null
           rankingOrg?: string | null
           rankingValue?: string | null
+          birthDate?: string | null
+          heightCm?: number | null
+          weightKg?: number | null
+          phone?: string | null
         } | null
       }
       if (!body?.user) {
@@ -307,6 +316,9 @@ export function SessionDataProvider({
       setProfileAreaLocation(typeof area === 'string' && area.trim() ? area.trim() : null)
       const gender = body.profile?.gender
       setProfileGender(typeof gender === 'string' && gender.trim() ? gender.trim() : null)
+      const handRaw = (body.profile?.dominantHand ?? '').toLowerCase()
+      const hand = handRaw === 'left' || handRaw === 'right' ? handRaw : null
+      setProfileDominantHand(hand)
       const role =
         body.profile != null
           ? normalizeCoachStudentRole(body.profile.coachStudentRole)
@@ -326,9 +338,13 @@ export function SessionDataProvider({
         },
         profile: {
           username: body.profile?.username ?? cached?.profile?.username ?? null,
-          phone: cached?.profile?.phone ?? null,
+          phone: body.profile?.phone ?? cached?.profile?.phone ?? null,
           areaLocation: body.profile?.areaLocation ?? cached?.profile?.areaLocation ?? null,
-          birthDate: cached?.profile?.birthDate ?? null,
+          birthDate: body.profile?.birthDate ?? cached?.profile?.birthDate ?? null,
+          heightCm: body.profile?.heightCm ?? cached?.profile?.heightCm ?? null,
+          weightKg: body.profile?.weightKg ?? cached?.profile?.weightKg ?? null,
+          dominantHand: hand ?? cached?.profile?.dominantHand ?? null,
+          courtSide: body.profile?.courtSide ?? cached?.profile?.courtSide ?? null,
           gender: body.profile?.gender ?? cached?.profile?.gender ?? null,
           level: body.profile?.level ?? cached?.profile?.level ?? null,
           rankingOrg: body.profile?.rankingOrg ?? cached?.profile?.rankingOrg ?? null,
@@ -353,6 +369,8 @@ export function SessionDataProvider({
     }
     const gender = cached?.profile?.gender
     if (typeof gender === 'string' && gender.trim()) setProfileGender(gender.trim())
+    const handRaw = (cached?.profile?.dominantHand ?? '').toLowerCase()
+    if (handRaw === 'left' || handRaw === 'right') setProfileDominantHand(handRaw)
   }, [])
 
   const invalidate = useCallback(() => {
@@ -429,6 +447,7 @@ export function SessionDataProvider({
       profileImageUri,
       profileAreaLocation,
       profileGender,
+      profileDominantHand,
       coachStudentRole,
       viewerIsCoach,
       profileRoleLoaded,
@@ -464,6 +483,7 @@ export function SessionDataProvider({
       profileImageUri,
       profileAreaLocation,
       profileGender,
+      profileDominantHand,
       coachStudentRole,
       viewerIsCoach,
       profileRoleLoaded,

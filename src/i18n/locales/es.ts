@@ -781,6 +781,8 @@ export const es = {
     contactPhase: "Fase de contacto",
     view3d: "Vista 3D",
     yourMovement: "Tu movimiento",
+    inspect: "Inspeccionar",
+    contactLabel: "Contacto",
     yourAngle: "Tu ángulo",
     idealRange: "Rango ideal",
     jointNoPro: "Todavía no hay referencia de Forma ideal para este golpe.",
