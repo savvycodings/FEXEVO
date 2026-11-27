@@ -10,6 +10,16 @@ import { ThemeContext } from '../../context'
 import { UI } from '../../components/ui'
 import { sampleTrack, type MotionTrack } from './smart3dMotion'
 
+// Fiber's bundled dev reconciler logs render timings with performance.clearMeasures,
+// which React Native's performance object does not have.
+if (typeof performance !== 'undefined' && typeof performance.clearMeasures !== 'function') {
+  ;(performance as { clearMeasures?: () => void }).clearMeasures = () => {}
+}
+// GLTFLoader sniffs navigator.userAgent for Safari/Firefox; React Native leaves it unset.
+if (typeof navigator !== 'undefined' && typeof navigator.userAgent !== 'string') {
+  Object.defineProperty(navigator, 'userAgent', { value: 'ReactNative', configurable: true })
+}
+
 const MODELS = {
   male: {
     ideal: require('../../../assets/smart3d/models/ideal-male.glb'),
@@ -28,16 +38,19 @@ export function figureGender(profileGender: string | null | undefined): FigureGe
   return profileGender?.trim().toLowerCase() === 'female' ? 'female' : 'male'
 }
 
-/** Base turn shared by both figures; `target` is set by drag / buttons, `shown` eases toward it. */
-export type FigureView = { target: number; shown: number }
+/**
+ * Base turn shared by both figures; `target` is set by drag / buttons, `shown` eases toward it.
+ * The scene only draws on demand, so call `kick` after changing `target`.
+ */
+export type FigureView = { target: number; shown: number; kick?: () => void }
 
 const BG = '#030A17'
 /** Both figures are scaled to this height so they line up when stacked. */
 const FIGURE_H = 1.8
-/** Arms-out width of the figures at that height. */
-const FIGURE_W = 2.0
+/** Arms-out width of the figures at that height, paddle included. */
+const FIGURE_W = 2.5
 /** Centre of each figure from the middle in the side-by-side view. */
-const SIDE_X = 1.1
+const SIDE_X = 1.3
 const PLAY_SECONDS = 2.6
 const STEP = Math.PI / 4
 const REST = { yaw: 0, tilt: 0, drop: 0 }
@@ -117,16 +130,29 @@ function Floor({ x }: { x: number }) {
 
 /** Advances the swing and eases the turn; runs before the figures read them. */
 function Driver({ clock, view, onEnd }: { clock: MutableRefObject<Clock>; view: MutableRefObject<FigureView>; onEnd: () => void }) {
+  const invalidate = useThree((s) => s.invalidate)
+  useEffect(() => {
+    const v = view.current
+    v.kick = invalidate
+    return () => {
+      if (v.kick === invalidate) v.kick = undefined
+    }
+  }, [view, invalidate])
   useFrame((_, delta) => {
     const v = view.current
-    v.shown += (v.target - v.shown) * (1 - Math.exp(-delta * 10))
+    // Long gaps between on-demand frames must not jump the swing or the turn.
+    const step = Math.min(delta, 1 / 20)
+    v.shown += (v.target - v.shown) * (1 - Math.exp(-step * 10))
+    if (Math.abs(v.target - v.shown) < 1e-4) v.shown = v.target
     const c = clock.current
-    if (!c.playing) return
-    c.t = Math.min(1, c.t + delta / PLAY_SECONDS)
-    if (c.t >= 1) {
-      c.playing = false
-      onEnd()
+    if (c.playing) {
+      c.t = Math.min(1, c.t + step / PLAY_SECONDS)
+      if (c.t >= 1) {
+        c.playing = false
+        onEnd()
+      }
     }
+    if (c.playing || v.shown !== v.target) invalidate()
   })
   return null
 }
@@ -206,6 +232,7 @@ export function Smart3DModels({ arrangement, gender, playerTrack, idealTrack, vi
         },
         onPanResponderMove: (_, g) => {
           view.current.target = grant.current + (g.dx / Math.max(width.current, 1)) * Math.PI * 1.5
+          view.current.kick?.()
         },
       }),
     [view]
@@ -221,10 +248,12 @@ export function Smart3DModels({ arrangement, gender, playerTrack, idealTrack, vi
     if (c.t >= 1) c.t = 0
     c.playing = true
     setPlaying(true)
+    view.current.kick?.()
   }
 
   const turn = (dir: 1 | -1) => {
     view.current.target += dir * STEP
+    view.current.kick?.()
   }
 
   const loading = ready < 2
@@ -251,6 +280,7 @@ export function Smart3DModels({ arrangement, gender, playerTrack, idealTrack, vi
           <Canvas
             key={gender}
             style={StyleSheet.absoluteFillObject}
+            frameloop="demand"
             camera={{ fov: 30, near: 0.1, far: 100 }}
             onCreated={({ gl }) => gl.setClearColor(BG, 1)}
           >

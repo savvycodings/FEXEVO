@@ -485,7 +485,10 @@ export function Smart3DView({
   const [modelPreset, setModelPreset] = useState<OrbitPreset>('front')
   // Compare and Overlay open square to the camera.
   useEffect(() => {
-    figureView.current = { target: 0, shown: 0 }
+    const v = figureView.current
+    v.target = 0
+    v.shown = 0
+    v.kick?.()
     setModelPreset('front')
   }, [uiLayer])
   const pickModelPreset = (id: OrbitPreset) => {
@@ -493,6 +496,7 @@ export function Smart3DView({
     const v = figureView.current
     const goal = PRESET_YAW[id]
     v.target = goal + 2 * Math.PI * Math.round((v.target - goal) / (2 * Math.PI))
+    v.kick?.()
   }
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 })
@@ -1087,6 +1091,10 @@ export function Smart3DView({
   }, [onClose])
 
   const setShellHeaderOverride = useSetShellHeaderOverride()
+  // Parents pass a fresh onClose each render; setting the header re-renders them, so the
+  // focus effect must not depend on it or it loops.
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   // Only Full Body Analysis swaps the shell header. React state (not a module store) so
   // leaving / Fast Refresh cannot leave other pages with a blank left nav.
@@ -1097,11 +1105,11 @@ export function Smart3DView({
         title,
         onBack: () => {
           setShellHeaderOverride(null)
-          onClose()
+          onCloseRef.current()
         },
       })
       return () => setShellHeaderOverride(null)
-    }, [onClose, setShellHeaderOverride, t])
+    }, [setShellHeaderOverride, t])
   )
 
   const tabs = [
