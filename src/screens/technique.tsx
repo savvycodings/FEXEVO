@@ -528,11 +528,31 @@ export function Technique() {
   const [shotPickerOpen, setShotPickerOpen] = useState(false)
   /** Set Clip's Back reopens the picker on Camera with the declared shot restored. */
   const [shotPickerStart, setShotPickerStart] = useState<'shot' | 'camera'>('shot')
+  /**
+   * Contact step after Set Clip's Next: cropped frame + ‹ › to confirm impact, then shot picker.
+   * Kept mounted under the grid so Back restores the player and timeline.
+   */
+  const [contactStepOpen, setContactStepOpen] = useState(false)
+  const step2ScrollRef = useRef<any>(null)
+  useEffect(() => {
+    if (!contactStepOpen) return
+    // The step replaces the content the user scrolled through to reach Next.
+    const raf = requestAnimationFrame(() => step2ScrollRef.current?.scrollTo?.({ y: 0, animated: false }))
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setContactStepOpen(false)
+      return true
+    })
+    return () => {
+      cancelAnimationFrame(raf)
+      sub.remove()
+    }
+  }, [contactStepOpen])
   /** Set when the shot picker finishes; the effect below starts the analysis with the new shot. */
   const [analyzeAfterShot, setAnalyzeAfterShot] = useState(false)
   useEffect(() => {
     if (!analyzeAfterShot || shotPickerOpen) return
     setAnalyzeAfterShot(false)
+    setContactStepOpen(false)
     // Runs after the render that stored the shot, so the request carries it.
     void runAnalysis(undefined, { navigateOnDone: true, resetState: false })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1465,6 +1485,7 @@ export function Technique() {
   }
 
   const resetToNewVideo = useCallback(() => {
+    setContactStepOpen(false)
     setUploadedVideoUrl(null)
     setLocalVideoUri(null)
     setUploadedVideoId(null)
@@ -2576,23 +2597,39 @@ export function Technique() {
           />
         ) : step === 2 ? (
           <KeyboardAwareScrollView
+            ref={step2ScrollRef}
             style={styles.stepContent}
             contentContainerStyle={[
               styles.stepContentInner,
-              { paddingBottom: TAB_SCENE_SCROLL_BOTTOM_PAD + 16 },
+              contactStepOpen
+                ? { flexGrow: 1, paddingTop: 8, paddingBottom: TAB_SCENE_SCROLL_BOTTOM_PAD }
+                : { paddingBottom: TAB_SCENE_SCROLL_BOTTOM_PAD + 16 },
+              contactStepOpen && effectiveScrollBodyH > 0 ? { minHeight: effectiveScrollBodyH } : null,
             ]}
-            bounces
+            bounces={!contactStepOpen}
             nestedScrollEnabled
             directionalLockEnabled
             // Web: the strip blocks page scroll with touch-action instead; toggling overflow here could leave the page stuck unscrollable.
-            scrollEnabled={Platform.OS === 'web' || !trimCarouselScrubbing}
+            // Contact step fills the viewport — lock scroll so spacing stays even.
+            scrollEnabled={
+              contactStepOpen ? false : Platform.OS === 'web' || !trimCarouselScrubbing
+            }
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             bottomOffset={insets.bottom + 12}
           >
-            <View style={styles.step2}>
-                <View style={styles.step2VideoSummaryCard}>
+            <View
+              style={[
+                styles.step2,
+                contactStepOpen && styles.step2ContactFill,
+                contactStepOpen && effectiveScrollBodyH > 0
+                  ? { minHeight: Math.max(0, effectiveScrollBodyH - 20) }
+                  : null,
+              ]}
+            >
+                {/* Contact step: hide Set Clip chrome but keep it mounted so Back restores timeline state. */}
+                <View style={[styles.step2VideoSummaryCard, contactStepOpen && styles.hidden]}>
                   {/* Back lives in the instruction card (design), not in a title row above it. */}
                   <TouchableOpacity
                     onPress={() => {
@@ -2636,7 +2673,7 @@ export function Technique() {
                 </View>
 
                 {trimPreviewUri ? (
-                  <View>
+                  <View style={contactStepOpen ? styles.hidden : undefined}>
                   <TrimClipPreview
                     ref={trimPreviewRef}
                     videoUri={trimPreviewUri}
@@ -2659,8 +2696,8 @@ export function Technique() {
                   </View>
                 ) : null}
 
-                <View style={styles.trimCard}>
-                  <View>
+                <View style={[styles.trimCard, contactStepOpen && styles.trimCardContactFill]}>
+                  <View style={contactStepOpen ? styles.hidden : undefined}>
                   {uploadedVideoUrl != null ? (
                     videoDurationSeconds != null && videoDurationSeconds > 0 ? (
                       <VideoFrameCarousel
@@ -2750,6 +2787,17 @@ export function Technique() {
                       onChangeContactFrame={(frame) => {
                         contactFrameRef.current = frame
                       }}
+                      contactStep={contactStepOpen}
+                      contactStepHeight={
+                        contactStepOpen && effectiveScrollBodyH > 0
+                          ? Math.max(320, effectiveScrollBodyH - 20)
+                          : undefined
+                      }
+                      onCloseContactStep={() => setContactStepOpen(false)}
+                      onConfirm={() => {
+                        setShotPickerStart('shot')
+                        setShotPickerOpen(true)
+                      }}
                     />
                   ) : null}
 
@@ -2804,7 +2852,7 @@ export function Technique() {
                   </View>
                   ) : null}
                 </View>
-              <View style={styles.step2BottomBar}>
+              <View style={[styles.step2BottomBar, contactStepOpen && styles.hidden]}>
                 <View style={styles.step2BottomBarHalf}>
                   <TouchableOpacity
                     style={[styles.step2TryNewVideoBtn, styles.step2BottomBarBtnFill]}
@@ -2828,8 +2876,13 @@ export function Technique() {
                         return
                       }
                       void trimPreviewRef.current?.pause()
-                      setShotPickerStart('shot')
-                      setShotPickerOpen(true)
+                      // Contact step: confirm the cropped impact frame, then open the shot picker.
+                      if (contactMs != null) {
+                        setContactStepOpen(true)
+                      } else {
+                        setShotPickerStart('shot')
+                        setShotPickerOpen(true)
+                      }
                     }}
                     activeOpacity={0.9}
                     disabled={
@@ -4692,6 +4745,8 @@ function getStyles(theme: any) {
       textAlign: 'center',
     },
     step2: { position: 'relative' as const, flexShrink: 0, gap: 20, paddingTop: 16 },
+    step2ContactFill: { flex: 1, gap: 0, paddingTop: 0, justifyContent: 'space-between' as const },
+    trimCardContactFill: { flex: 1, minHeight: 0 },
     hidden: { display: 'none' as const },
     /** Step 2: scroll region + pinned actions above tab bar */
     step2SplitRoot: {

@@ -1,0 +1,13 @@
+diff --git a/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt b/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
+index b5e6e5e668df80e6d845ed7f939c1636f4f98479..7f83a7d309ea1465c5f3fa4183f76f1f82a159a5 100644
+--- a/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
++++ b/android/src/main/java/expo/modules/videothumbnails/VideoThumbnailsModule.kt
+@@ -94,7 +94,7 @@ class VideoThumbnailsModule : Module() {
+ 
+           return retriever.getFrameAtTime(
+             videoOptions.time.toLong() * 1000,
+-            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
++            MediaMetadataRetriever.OPTION_CLOSEST
+           )
+         } catch (e: Exception) {
+           Log.e(ERROR_TAG, "Unable to retrieve source file")

@@ -32,6 +32,14 @@ type Props = {
   onChangeContactMs: (ms: number) => void
   /** File frame index of the cell the player is on, once fps is known. */
   onChangeContactFrame?: (frame: number) => void
+  /** Set Clip's Contact step after Next: one cropped frame with stepper instead of the grid. */
+  contactStep?: boolean
+  /** Close (X) on the Contact step: back to Set Clip. */
+  onCloseContactStep?: () => void
+  /** Confirm the shown frame, then continue (shot picker). */
+  onConfirm?: () => void
+  /** Viewport height for the Contact step so layout fills the phone evenly. */
+  contactStepHeight?: number
 }
 
 /** Frame that is on screen at `ms`; 1 ms of slack absorbs player position rounding. */
@@ -56,6 +64,10 @@ export function ContactFrameGrid({
   clipEndMs,
   onChangeContactMs,
   onChangeContactFrame,
+  contactStep = false,
+  onCloseContactStep,
+  onConfirm,
+  contactStepHeight,
 }: Props) {
   const { t } = useTranslation()
   const ctx = useContext(ThemeContext)?.theme
@@ -74,6 +86,8 @@ export function ContactFrameGrid({
   onFrameRef.current = onChangeContactFrame
   /** Decoded frames survive recentering so stepping only decodes the new edge. */
   const cacheRef = useRef(new Map<number, string>())
+  /** Decodes in progress, so the grid, viewer and prefetch share one decode per frame. */
+  const pendingRef = useRef(new Map<number, Promise<string>>())
 
   const frameMs = 1000 / fps
   const firstFrame = Math.ceil(clipStartMs / frameMs)
@@ -103,6 +117,7 @@ export function ContactFrameGrid({
     const grabber = createFrameGrabber(videoUri)
     grabberRef.current = grabber
     cacheRef.current = new Map()
+    pendingRef.current = new Map()
     setFrames({})
     setView(FRAME_VIEW_RESET)
     setViewerIndex(null)
@@ -112,6 +127,7 @@ export function ContactFrameGrid({
       .then((measured) => {
         if (cancelled || measured == null) return
         cacheRef.current = new Map()
+        pendingRef.current = new Map()
         setFrames({})
         setFps(measured)
         setFpsMeasured(true)
@@ -129,17 +145,31 @@ export function ContactFrameGrid({
     async (index: number) => {
       const hit = cacheRef.current.get(index)
       if (hit) return hit
+      const inFlight = pendingRef.current.get(index)
+      if (inFlight) return inFlight
       const grabber = grabberRef.current
       if (!grabber) throw new Error('no frame grabber')
+      const cache = cacheRef.current
+      const pending = pendingRef.current
       // A quarter into the frame so the decoder lands on it, not the one before.
-      const frame = await grabber.grab((index + 0.25) * frameMs)
-      cacheRef.current.set(index, frame.uri)
-      if (frame.width > 0 && frame.height > 0) setAspect(frame.width / frame.height)
-      setFrames((prev) => ({ ...prev, [index]: frame.uri }))
-      return frame.uri
+      const job = grabber.grab((index + 0.25) * frameMs).then((frame) => {
+        cache.set(index, frame.uri)
+        if (frame.width > 0 && frame.height > 0) setAspect(frame.width / frame.height)
+        setFrames((prev) => ({ ...prev, [index]: frame.uri }))
+        return frame.uri
+      })
+      pending.set(index, job)
+      try {
+        return await job
+      } finally {
+        pending.delete(index)
+      }
     },
     [frameMs]
   )
+
+  /** Cached frame for `index` without decoding, so the viewer can swap images without a spinner. */
+  const peekFrame = useCallback((index: number) => cacheRef.current.get(index) ?? null, [])
 
   useEffect(() => {
     if (windowFrames.length === 0 || contactFrame == null) return
@@ -179,6 +209,33 @@ export function ContactFrameGrid({
   // Same instant the thumbnail was decoded at, so the stored contact is that picture.
   const pick = (index: number) => onChangeContactMs(Math.round((index + 0.25) * frameMs))
   const contactSec = (frameStartMs(contactFrame, frameMs) / 1000).toFixed(3)
+
+  // Contact step after Next: one cropped frame you can step through, then confirm.
+  if (contactStep) {
+    return (
+      <ContactFrameViewer
+        presentation="inline"
+        openIndex={contactFrame}
+        contactFrame={contactFrame}
+        firstFrame={firstFrame}
+        lastFrame={lastFrame}
+        aspect={aspect}
+        getFrame={getFrame}
+        peekFrame={peekFrame}
+        view={view}
+        onViewChange={setView}
+        fillHeight={contactStepHeight}
+        onUse={(index) => {
+          pick(index)
+          // Report now: confirming unmounts this step before the effect would run.
+          if (fpsMeasured) onFrameRef.current?.(index)
+          onConfirm?.()
+        }}
+        onClose={() => onCloseContactStep?.()}
+        fonts={{ regular: theme.regularFont, medium: theme.mediumFont, semiBold: theme.semiBoldFont }}
+      />
+    )
+  }
 
   return (
     <View style={styles.root} testID="contact-frame-grid">
@@ -257,6 +314,7 @@ export function ContactFrameGrid({
         lastFrame={lastFrame}
         aspect={aspect}
         getFrame={getFrame}
+        peekFrame={peekFrame}
         view={view}
         onViewChange={setView}
         onUse={(index) => {

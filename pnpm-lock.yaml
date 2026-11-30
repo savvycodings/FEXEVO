@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  expo-video-thumbnails@10.0.8:
+    hash: venmxvp3ajoxklb7vhgjpy4gu4
+    path: patches/expo-video-thumbnails@10.0.8.patch
+
 importers:
 
   .:
@@ -130,7 +135,7 @@ importers:
         version: 3.0.9(react-native@0.81.5(@babel/core@7.29.0)(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
       expo-video-thumbnails:
         specifier: ~10.0.8
-        version: 10.0.8(expo@54.0.33)
+        version: 10.0.8(patch_hash=venmxvp3ajoxklb7vhgjpy4gu4)(expo@54.0.33)
       expo-web-browser:
         specifier: ~15.0.10
         version: 15.0.10(expo@54.0.33)(react-native@0.81.5(@babel/core@7.29.0)(@types/react@19.1.17)(react@19.1.0))
@@ -8247,7 +8252,7 @@ snapshots:
     dependencies:
       expo: 54.0.33(@babel/core@7.29.0)(@expo/metro-runtime@6.1.2)(graphql@16.8.1)(react-native@0.81.5(@babel/core@7.29.0)(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
 
-  expo-video-thumbnails@10.0.8(expo@54.0.33):
+  expo-video-thumbnails@10.0.8(patch_hash=venmxvp3ajoxklb7vhgjpy4gu4)(expo@54.0.33):
     dependencies:
       expo: 54.0.33(@babel/core@7.29.0)(@expo/metro-runtime@6.1.2)(graphql@16.8.1)(react-native@0.81.5(@babel/core@7.29.0)(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
 
