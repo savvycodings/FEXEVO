@@ -110,6 +110,7 @@ export const TEST_IDS = {
   coachDetailChips: 'coach-detail-chips',
   coachSpecialtiesCard: 'coach-specialties-card',
   coachSpecialtiesEdit: 'coach-specialties-edit',
+  coachCompleteProfile: 'coach-complete-profile',
   specialtyChip: (key: string) => `specialty-chip-${key}`,
   specialtiesSave: 'specialties-save',
   inviteSegment: (key: string) => `invite-segment-${key}`,

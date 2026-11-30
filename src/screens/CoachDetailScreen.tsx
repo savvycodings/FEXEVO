@@ -22,7 +22,7 @@ import { Header } from "../components/Header";
 import { MainTabBarChrome } from "../components/MainTabBarChrome";
 import { LocalSvgAsset } from "../components/LocalSvgAsset";
 import { ShieldProportionalFrame, fitShieldInBox } from "../components/ShieldProportionalFrame";
-import { CARD_GLOW, UI } from "../components/ui";
+import { CARD_GLOW, GlowButton, UI } from "../components/ui";
 import { useTranslation } from "react-i18next";
 import { fetchMyFriends } from "../lib/friendsApi";
 import { getCoachDetail, resolveCoachDetail } from "../lib/coach-detail-data";
@@ -349,6 +349,10 @@ export function CoachDetailView({
     (navigation as unknown as YouTabNav).navigate("CoachSpecialtiesEdit", { specialties });
   }, [navigation, specialties]);
 
+  const onCompleteCoachProfile = useCallback(() => {
+    (navigation as unknown as YouTabNav).navigate("CoachCreateProfileIntro");
+  }, [navigation]);
+
   const onAddParagraph = useCallback(() => {
     (navigation as unknown as YouTabNav).navigate("CoachProfileSectionEdit");
   }, [navigation]);
@@ -491,6 +495,16 @@ export function CoachDetailView({
           ) : null}
         </View>
       </View>
+
+      {embeddedInYouTab ? (
+        <GlowButton
+          label={t("coachProfile.completeCoachProfile")}
+          variant="accent"
+          onPress={onCompleteCoachProfile}
+          style={styles.completeProfileBtn}
+          testID={TEST_IDS.coachCompleteProfile}
+        />
+      ) : null}
 
       {!embeddedInYouTab ? (
         <ProfileActionRow>
@@ -772,6 +786,11 @@ function getStyles(theme: {
       fontFamily: theme.regularFont ?? "System",
       fontSize: 15,
       flexShrink: 1,
+    },
+    completeProfileBtn: {
+      marginTop: 16,
+      marginBottom: 4,
+      alignSelf: "stretch",
     },
     card: {
       marginTop: 14,

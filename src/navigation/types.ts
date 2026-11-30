@@ -31,6 +31,17 @@ export type YouTabStackParamList = {
   CoachProfileSectionEdit: undefined;
   /** Current specialty keys, so the screen opens without a request. */
   CoachSpecialtiesEdit: { specialties: string[] };
+  /** Coach You tab: first step of the create / complete coach profile flow. */
+  CoachCreateProfileIntro: undefined;
+  /** Coach create-profile wizard step 1 / 5. */
+  CoachCreateProfileBasicInfo: undefined;
+  /** Coach create-profile wizard step 2 / 5. */
+  CoachCreateProfileAbout: undefined;
+  /** Coach create-profile wizard step 3 / 5. */
+  CoachCreateProfileMedia: undefined;
+  /** Coach create-profile wizard step 4 / 5. */
+  CoachCreateProfileAvailability: undefined;
+  CoachCreateProfileReview: undefined;
 };
 
 /** My Coach tab: list + per-student chat (keeps bottom tab bar visible on chat). */

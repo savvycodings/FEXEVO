@@ -37,6 +37,12 @@ import {
   CoachDetailView,
   CoachProfileSectionEditScreen,
   CoachSpecialtiesEditScreen,
+  CoachCreateProfileIntroScreen,
+  CoachCreateProfileBasicInfoScreen,
+  CoachCreateProfileAboutScreen,
+  CoachCreateProfileMediaScreen,
+  CoachCreateProfileAvailabilityScreen,
+  CoachCreateProfileReviewScreen,
 } from './screens'
 import { AchievementDetailScreen } from './screens/AchievementDetailScreen'
 import { FriendRequestDetailScreen } from './screens/FriendRequestDetailScreen'
@@ -224,6 +230,36 @@ function YouTabStack({
       <YouStack.Screen
         name="CoachSpecialtiesEdit"
         component={CoachSpecialtiesEditScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachCreateProfileIntro"
+        component={CoachCreateProfileIntroScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachCreateProfileBasicInfo"
+        component={CoachCreateProfileBasicInfoScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachCreateProfileAbout"
+        component={CoachCreateProfileAboutScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachCreateProfileMedia"
+        component={CoachCreateProfileMediaScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachCreateProfileAvailability"
+        component={CoachCreateProfileAvailabilityScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachCreateProfileReview"
+        component={CoachCreateProfileReviewScreen}
         layout={screenEntranceLayout}
       />
     </YouStack.Navigator>
