@@ -777,6 +777,8 @@ export const es = {
     smart3dOrbitHint: "Desliza a la derecha para girar adelante y a la izquierda para volver",
     smart3dOrbitFailed: "No se pudo crear el video de la órbita.",
     smart3dProMissing: "Aún no hay referencia de Forma ideal para este golpe.",
+    smart3dLimited3d:
+      "Profundidad limitada — este análisis solo tiene pose en imagen (sin landmarks world). La figura sigue tu golpe. Vuelve a analizar tras el deploy de Modal con world para profundidad completa.",
     jointAngleTitle: "Ángulo de {{joint}}",
     contactPhase: "Fase de contacto",
     view3d: "Vista 3D",

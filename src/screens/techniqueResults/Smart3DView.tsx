@@ -6,6 +6,7 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -18,10 +19,13 @@ import { useFocusEffect } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
+import { LinearGradient } from 'expo-linear-gradient'
 import Svg, { Circle, Line } from 'react-native-svg'
 import { ThemeContext } from '../../context'
 import { ResultSectionPill } from '../../components/ResultSectionPill'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
+import { GlowButton, SELECTED_GLOW, UI } from '../../components/ui'
 import { useHologram, type HologramKeypoints, type HologramOrbitFrame } from '../../lib/hologramJob'
 import { cacheOrbitVideo } from '../../lib/orbitCache'
 import {
@@ -36,23 +40,32 @@ import { orbitKeypointsAt } from '../../lib/orbitKeypoints'
 import { useSetShellHeaderOverride } from '../../lib/shellHeaderOverride'
 import { useContactJoints, type ContactJoint, type DetailJoint, type JointReading } from '../../lib/jointsApi'
 import { kineticChainTiming } from '../../lib/kineticChain'
-import { poseAngle, type PoseAngleJoint } from '../../lib/poseJointAngles'
-import { nearestPoseByFrame, type PoseFrameRow } from '../../lib/techniquePose'
+import { poseAngle } from '../../lib/poseJointAngles'
+import {
+  nearestPoseByFrame,
+  normalizePoseData,
+  poseFramesHaveWorld,
+  type PoseFrameRow,
+} from '../../lib/techniquePose'
 import { useSessionData } from '../../context/SessionDataContext'
 import { JointDetailView } from './JointDetailView'
 import { KineticChainTimingView } from './KineticChainTiming'
-import { BodyPartRail, BODY_RAIL_GAP, BODY_RAIL_W, type BodyPartId } from './BodyPartRail'
+import { BodyPartIcon, BodyPartRail, BODY_RAIL_GAP, BODY_RAIL_W, type BodyPartId } from './BodyPartRail'
 import { dominantSide } from './movementTimeline'
 import { orbitFraction, type OrbitPreset } from './orbitPresets'
 import { figureGender, Smart3DModels, type FigureView } from './Smart3DModels'
 import { idealMotionTrack, playerMotionTrack } from './smart3dMotion'
+import { idealBoneTrackFromFrames, playerBoneTrack, type StrokeWindow } from './smart3dBones'
+import {
+  playSyncedBiomech,
+  reincarnationQaSummary,
+  resolvePlayerStroke,
+} from './smart3dPlayMetrics'
+import { Smart3DPoseScrub } from './smart3dPoseScrub'
+import { authClient } from '../../lib/auth-client'
 
 const ICON_YOUR_SHOT = require('../../../assets/aicoach/analysis/shot-vs-ideal/your-shot.svg')
 const ICON_IDEAL = require('../../../assets/aicoach/analysis/shot-vs-ideal/ideal-form.svg')
-const HUMAN_BODY_DOT = require('../../../assets/smart3d/human-body-dot.png')
-const CONTACT_ICON = require('../../../assets/smart3d/contact-icon.png')
-const INSPECT_ICON = require('../../../assets/smart3d/inspect-icon.png')
-const PLAY_ICON = require('../../../assets/smart3d/play-icon.png')
 
 /** Which orbit video drives the stage. */
 type Layer = 'player' | 'pro' | 'overlay'
@@ -122,6 +135,18 @@ type Props = {
 
 const COMPARE_YOU = 'rgba(0, 72, 255, 0.5)'
 const COMPARE_IDEAL = 'rgba(255, 255, 255, 0.55)'
+const GOOD = '#11DF97'
+
+const FIX_TITLE: Partial<Record<BodyPart, string>> = {
+  elbow: 'analysis.mistakeElbow',
+  wrist: 'analysis.mistakeWrist',
+  shoulder: 'analysis.viewAnglesPage.reading.shoulder',
+  torso: 'analysis.mistakeTorso',
+  knee: 'analysis.mistakeKnee',
+  racket: 'analysis.mistakeRacket',
+  feet: 'analysis.mistakeFoot',
+  head: 'analysis.viewAnglesPage.reading.head',
+}
 
 /** Body parts that open a joint close-up, and the joint they measure. */
 const DETAIL_JOINT: Partial<Record<BodyPart, DetailJoint>> = {
@@ -305,6 +330,39 @@ function JointMarkers({
 /** Stock figure shown until the shot's own hologram is built. */
 const BODY = require('../../../assets/smart3d/body.webp')
 
+const VIEW_ICONS: Record<OrbitPreset, keyof typeof MaterialCommunityIcons.glyphMap> = {
+  view: 'cube-outline',
+  front: 'account-outline',
+  side: 'head-outline',
+}
+
+function SmartViewPresets({ value, onChange }: { value: OrbitPreset; onChange: (v: OrbitPreset) => void }) {
+  const { t } = useTranslation()
+  const { theme } = useContext(ThemeContext)
+  return (
+    <View style={styles.presets}>
+      {(Object.keys(VIEW_ICONS) as OrbitPreset[]).map((id) => {
+        const on = id === value
+        return (
+          <Pressable
+            key={id}
+            testID={`smart3d-view-${id}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            onPress={() => onChange(id)}
+            style={[styles.preset, on && styles.presetOn]}
+          >
+            <MaterialCommunityIcons name={VIEW_ICONS[id]} size={18} color={UI.text} />
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.presetLabel, { fontFamily: theme.regularFont }]}>
+              {t(`analysis.smart3dViews.${id}`)}
+            </Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+}
+
 /** Second orbit for Overlay — same View angle as the player clip, no drag. */
 function OverlayProOrbit({
   uri,
@@ -365,6 +423,13 @@ function OverlayProOrbit({
   )
 }
 
+/** GLB figure turn for each Overlay view button. */
+const PRESET_YAW: Record<OrbitPreset, number> = {
+  view: -Math.PI / 5,
+  front: 0,
+  side: -Math.PI / 2,
+}
+
 /** Compare card header half — Ideal Form left, Your Shot right (Figma 6196:105249). */
 function CompareHead({
   label,
@@ -421,24 +486,185 @@ export function Smart3DView({
     () => (poseFrames?.length ? kineticChainTiming(poseFrames, impactFrame, fps, dominantSide(poseFrames)) : null),
     [poseFrames, impactFrame, fps]
   )
-  const { profileGender, profileDominantHand } = useSessionData()
+  const { profileGender } = useSessionData()
   const gender = figureGender(profileGender)
-  /** Right-handers: rail on the right for thumb reach; left/unset keep rail on the left. */
-  const railOnRight = profileDominantHand === 'right'
+  /** Matched Neon train_sample MediaPipe sequence for Ideal Form (Compare/Overlay). */
+  const [idealPro, setIdealPro] = useState<{
+    frames: PoseFrameRow[]
+    impactFrame: number | null
+    fps: number | null
+    strokeLabel: string | null
+    stroke: StrokeWindow | null
+  } | null>(null)
+  /** Shared Compare/Overlay Play clock for MediaPipe scrub QA. */
+  const [playT, setPlayT] = useState(0)
+
+  useEffect(() => {
+    if (!analysisId) {
+      setIdealPro(null)
+      return
+    }
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await authClient.$fetch(`/technique/analysis/${analysisId}/smart3d-ideal-pose`, {
+          method: 'GET',
+        })
+        const body = (res && typeof res === 'object' && 'data' in res ? (res as { data: unknown }).data : res) as
+          | {
+              frames?: unknown
+              impactFrame?: number | null
+              fps?: number | null
+              strokeLabel?: string | null
+              stroke?: {
+                startFrame?: number
+                contactFrame?: number | null
+                endFrame?: number
+              } | null
+            }
+          | null
+        if (cancelled || !body) return
+        const frames = normalizePoseData(body.frames)
+        if (!frames.length) {
+          setIdealPro(null)
+          return
+        }
+        const strokeRaw = body.stroke
+        const stroke: StrokeWindow | null =
+          strokeRaw &&
+          typeof strokeRaw.startFrame === 'number' &&
+          typeof strokeRaw.endFrame === 'number'
+            ? {
+                startFrame: strokeRaw.startFrame,
+                contactFrame:
+                  typeof strokeRaw.contactFrame === 'number'
+                    ? strokeRaw.contactFrame
+                    : typeof body.impactFrame === 'number'
+                      ? body.impactFrame
+                      : Math.round((strokeRaw.startFrame + strokeRaw.endFrame) / 2),
+                endFrame: strokeRaw.endFrame,
+              }
+            : null
+        setIdealPro({
+          frames,
+          impactFrame: typeof body.impactFrame === 'number' ? body.impactFrame : null,
+          fps: typeof body.fps === 'number' ? body.fps : null,
+          strokeLabel: typeof body.strokeLabel === 'string' ? body.strokeLabel : null,
+          stroke,
+        })
+        if (__DEV__) {
+          const withWorld = frames.filter((f) => f.world && Object.keys(f.world).length >= 8).length
+          console.log('[smart3d] ideal pro pose', {
+            frames: frames.length,
+            impact: body.impactFrame,
+            label: body.strokeLabel,
+            stroke,
+            world: withWorld,
+          })
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setIdealPro(null)
+          if (__DEV__) console.warn('[smart3d] ideal pro pose fetch failed', e)
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [analysisId])
+
+  const playerStroke = useMemo(
+    () =>
+      resolvePlayerStroke(
+        poseFrames,
+        impactFrame ?? null,
+        fps ?? null,
+        poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
+      ),
+    [poseFrames, impactFrame, fps]
+  )
+
   const motion = useMemo(() => {
     const side = poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
     const player = playerMotionTrack(poseFrames, impactFrame, fps, side)
-    return { player, ideal: idealMotionTrack(side, player?.contactAt) }
-  }, [poseFrames, impactFrame, fps])
-  /** Turn shared by the Compare figures. */
+    const idealRoot =
+      idealPro?.frames.length
+        ? playerMotionTrack(idealPro.frames, idealPro.impactFrame, idealPro.fps ?? fps, side) ??
+          idealMotionTrack(side, player?.contactAt)
+        : idealMotionTrack(side, player?.contactAt)
+    // Same stroke window for boneTrack + per-frame IK (parity with Ideal server stroke).
+    const playerBones = playerBoneTrack(poseFrames, impactFrame, fps, side, player, playerStroke)
+    const idealBones =
+      idealBoneTrackFromFrames(
+        idealPro?.frames,
+        idealPro?.impactFrame ?? null,
+        idealPro?.fps ?? fps,
+        side,
+        idealRoot,
+        idealPro?.stroke
+      ) ?? null
+    if (__DEV__) {
+      const qa = reincarnationQaSummary(poseFrames, impactFrame ?? null)
+      console.log(
+        `[smart3d:qa] frames=${qa.frameCount} world=${qa.worldCount} worldOk=${qa.worldOk} impact=${qa.hasImpact} racket=${qa.racketCount} ` +
+          `playerBones=${playerBones ? `${playerBones.samples.length}(w=${playerBones.usedWorld} c=${playerBones.contactAt.toFixed(2)})` : 0} ` +
+          `idealBones=${idealBones ? `${idealBones.samples.length}(w=${idealBones.usedWorld} c=${idealBones.contactAt.toFixed(2)})` : 0}`
+      )
+    }
+    return { player, ideal: idealRoot, playerBones, idealBones, side }
+  }, [poseFrames, impactFrame, fps, idealPro, playerStroke])
+
+  /** DEV/QA stick overlay — off for ship; long-press Compare header to toggle. */
+  const [showDebugStick, setShowDebugStick] = useState(false)
+  // Gate on overlay world joints — not boneTrack.usedWorld (that can stay false when
+  // the stroke window is short or hinge parsing skips frames even if world is present).
+  const limited3d = Boolean(poseFrames?.length) && !poseFramesHaveWorld(poseFrames)
+
+  const playMetrics = useMemo(
+    () =>
+      playSyncedBiomech(playT, poseFrames, idealPro?.frames, {
+        youImpact: impactFrame ?? null,
+        idealImpact: idealPro?.impactFrame ?? null,
+        youFps: fps ?? null,
+        idealFps: idealPro?.fps ?? fps ?? null,
+        side: motion.side,
+        youStroke: playerStroke,
+        idealStroke: idealPro?.stroke,
+        youContactAt: motion.playerBones?.contactAt,
+        idealContactAt: motion.idealBones?.contactAt,
+      }),
+    [
+      playT,
+      poseFrames,
+      idealPro,
+      impactFrame,
+      fps,
+      motion.side,
+      motion.playerBones?.contactAt,
+      motion.idealBones?.contactAt,
+      playerStroke,
+    ]
+  )
+  /** Turn shared by the Compare and Overlay figures. */
   const figureView = useRef<FigureView>({ target: 0, shown: 0 })
-  // Compare opens square to the camera.
+  const [modelPreset, setModelPreset] = useState<OrbitPreset>('front')
+  // Compare and Overlay open square to the camera.
   useEffect(() => {
     const v = figureView.current
     v.target = 0
     v.shown = 0
     v.kick?.()
+    setModelPreset('front')
   }, [uiLayer])
+  const pickModelPreset = (id: OrbitPreset) => {
+    setModelPreset(id)
+    const v = figureView.current
+    const goal = PRESET_YAW[id]
+    v.target = goal + 2 * Math.PI * Math.round((v.target - goal) / (2 * Math.PI))
+    v.kick?.()
+  }
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions()
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 })
   const videoRef = useRef<Video>(null)
   /** Orbit frame that is on screen. The joint markers follow this, not the finger. */
@@ -449,11 +675,6 @@ export function Smart3DView({
   const [clipError, setClipError] = useState<{ remote: string | null; message: string } | null>(null)
   const [orbitUrlHttp, setOrbitUrlHttp] = useState<number | null>(null)
   const [viewPreset, setViewPreset] = useState<OrbitPreset>('view')
-  /** Overlay scrub play — advances orbitIndex for the bottom chrome UI. */
-  const [overlayPlaying, setOverlayPlaying] = useState(false)
-  const overlayPlayRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  /** Display-only zoom label for Overlay chrome (pinch zoom comes later). */
-  const [zoomPct] = useState(120)
   /** Contact still that stands in when a layer has no orbit at all. */
   const [stillSize, setStillSize] = useState<{ uri: string; w: number; h: number } | null>(null)
   const [stillFailedUri, setStillFailedUri] = useState<string | null>(null)
@@ -537,10 +758,7 @@ export function Smart3DView({
   frameCountRef.current = Math.max(2, clipFrameCount ?? Math.round((durationRef.current / 1000) * 24))
   clipWidthRef.current = clipWidth ?? 0
   scrub.clip = playbackUri
-  // Player / Ideal fill leftover height; Overlay uses the fixed Figma card.
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions()
-  /** Overlay + Compare share body-rail select, scrub, and metrics chrome. */
-  const showAnalysisChrome = uiLayer === 'overlay' || uiLayer === 'compare'
+  // Tall stage right of the body-part rail (Figma 6266:55785) — flex fills leftover height.
   const stageWidth = Math.max(1, windowWidth - 40 - RAIL_W - RAIL_GAP)
   const fallbackStageH = Math.max(360, windowHeight - (300 + insets.bottom))
 
@@ -554,6 +772,43 @@ export function Smart3DView({
     }
     return map
   }, [contactJoints, errors])
+
+  /** Compare tab priority rows — high first, then adjust (Figma 6196:105280 / 105308). */
+  const compareFixes = useMemo(() => {
+    type Fix = {
+      id: BodyPart
+      sev: NonNullable<PartSeverity>
+      you: number | null
+      target: number | null
+      diff: number | null
+    }
+    const rows: Fix[] = []
+    for (const id of PART_LIST) {
+      const sev = severityByPart[id]
+      if (!sev) continue
+      const joint = DETAIL_JOINT[id]
+      const reading =
+        joint && (SERVED as readonly string[]).includes(joint)
+          ? contactJoints?.joints[joint as ContactJoint]
+          : undefined
+      const you = reading?.you ?? null
+      const target =
+        reading?.pro ??
+        (reading?.idealMax != null && reading?.idealMin != null
+          ? (reading.idealMin + reading.idealMax) / 2
+          : reading?.idealMax ?? reading?.idealMin ?? null)
+      const diff =
+        reading?.deltaDeg ?? (you != null && target != null ? you - target : null)
+      rows.push({ id, sev, you, target, diff })
+    }
+    rows.sort((a, b) => {
+      if (a.sev !== b.sev) return a.sev === 'high' ? -1 : 1
+      return Math.abs(b.diff ?? 0) - Math.abs(a.diff ?? 0)
+    })
+    const top = rows.find((r) => r.sev === 'high') ?? rows[0] ?? null
+    const secondary = rows.filter((r) => r !== top).slice(0, 2)
+    return { top, secondary }
+  }, [severityByPart, contactJoints])
 
   useEffect(() => {
     setOrbitIndex(0)
@@ -993,122 +1248,6 @@ export function Smart3DView({
           )
       : null
 
-  const poseSide = useMemo(
-    () => contactJoints?.side ?? (poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'),
-    [contactJoints?.side, poseFrames]
-  )
-  const metricPart: BodyPart = selected ?? 'elbow'
-  const livePoseRow = useMemo(() => {
-    if (!poseFrames?.length) return null
-    const lastPose = poseFrames[poseFrames.length - 1]?.frame ?? 0
-    const lastOrbit = Math.max(1, frameCountRef.current - 1)
-    const videoFrame = Math.round((orbitIndex / lastOrbit) * lastPose)
-    return nearestPoseByFrame(poseFrames, videoFrame)
-  }, [poseFrames, orbitIndex])
-  const liveAngle = useMemo(
-    () => poseAngle(livePoseRow, metricPart as PoseAngleJoint, poseSide),
-    [livePoseRow, metricPart, poseSide]
-  )
-  /** Elbow (or selected joint) distance to mid-torso as % of torso length — updates with scrub. */
-  const liveTorsoDist = useMemo(() => {
-    if (!livePoseRow) return null
-    const lm = livePoseRow.landmarks
-    const S = poseSide
-    const elbow = lm[`${S}_ELBOW`] ?? lm[`${S}_WRIST`] ?? lm[`${S}_SHOULDER`]
-    const ls = lm.LEFT_SHOULDER
-    const rs = lm.RIGHT_SHOULDER
-    const lh = lm.LEFT_HIP
-    const rh = lm.RIGHT_HIP
-    if (!elbow || !ls || !rs || !lh || !rh) return null
-    const midShoulder = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 }
-    const midHip = { x: (lh.x + rh.x) / 2, y: (lh.y + rh.y) / 2 }
-    const torsoLen = Math.hypot(midShoulder.x - midHip.x, midShoulder.y - midHip.y)
-    if (torsoLen < 1e-6) return null
-    const dist = Math.hypot(elbow.x - midHip.x, elbow.y - midHip.y)
-    return Math.round(Math.min(100, (dist / torsoLen) * 50))
-  }, [livePoseRow, poseSide])
-  const contactReading = useMemo(() => {
-    if (!(SERVED as readonly string[]).includes(metricPart)) return null
-    return contactJoints?.joints[metricPart as ContactJoint] ?? null
-  }, [contactJoints, metricPart])
-  const refAngle = contactReading?.pro ?? contactReading?.idealMax ?? null
-  const durationSec = (durationRef.current || 0) / 1000
-  const currentSec = durationSec * (orbitIndex / Math.max(1, frameCountRef.current - 1))
-  const scrubProgress = orbitIndex / Math.max(1, frameCountRef.current - 1)
-
-  useEffect(() => {
-    if (!overlayPlaying || (uiLayer !== 'overlay' && uiLayer !== 'compare')) {
-      if (overlayPlayRef.current) {
-        clearInterval(overlayPlayRef.current)
-        overlayPlayRef.current = null
-      }
-      return
-    }
-    overlayPlayRef.current = setInterval(() => {
-      const last = Math.max(1, frameCountRef.current - 1)
-      const next = orbitIndexRef.current + 1
-      if (next > last) {
-        setOverlayPlaying(false)
-        return
-      }
-      showOrbitFrame(next)
-    }, 80)
-    return () => {
-      if (overlayPlayRef.current) {
-        clearInterval(overlayPlayRef.current)
-        overlayPlayRef.current = null
-      }
-    }
-    // showOrbitFrame is stable enough via refs; re-bind when play toggles / tab changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overlayPlaying, uiLayer])
-
-  useEffect(() => {
-    if (uiLayer !== 'overlay' && uiLayer !== 'compare') setOverlayPlaying(false)
-  }, [uiLayer])
-
-  function snapToContact() {
-    if (impactFrame != null && poseFrames?.length) {
-      const lastPose = poseFrames[poseFrames.length - 1]?.frame ?? impactFrame
-      const idx = Math.round((impactFrame / Math.max(1, lastPose)) * Math.max(1, frameCountRef.current - 1))
-      showOrbitFrame(idx)
-      return
-    }
-    showOrbitFrame(Math.round(Math.max(1, frameCountRef.current - 1) * 0.45))
-  }
-
-  /** Compare GLB figures — same 45° step as the old rotate arrows. */
-  function turnFigure(dir: 1 | -1) {
-    const v = figureView.current
-    v.target += dir * (Math.PI / 4)
-    v.kick?.()
-  }
-
-  const scrubWidthRef = useRef(1)
-  const seekScrubToX = useCallback((locationX: number) => {
-    const p = Math.max(0, Math.min(1, locationX / Math.max(1, scrubWidthRef.current)))
-    const last = Math.max(1, frameCountRef.current - 1)
-    setOverlayPlaying(false)
-    showOrbitFrame(Math.round(p * last))
-  }, [])
-
-  const scrubPan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (e) => seekScrubToX(e.nativeEvent.locationX),
-        onPanResponderMove: (e) => seekScrubToX(e.nativeEvent.locationX),
-      }),
-    [seekScrubToX]
-  )
-
-  function fmtSec(s: number) {
-    if (!Number.isFinite(s) || s < 0) return '0.00s'
-    return `${s.toFixed(2)}s`
-  }
-
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       onClose()
@@ -1152,21 +1291,11 @@ export function Smart3DView({
 
   function pressPart(part: BodyPart) {
     setSelected(part)
-    // Overlay / Compare: select only — metrics update in place; Inspect opens the angle page.
-    if (uiLayer === 'overlay' || uiLayer === 'compare') return
     const contact = DETAIL_JOINT[part]
     if (contact) {
       setJointsReload((n) => n + 1)
       setDetail(contact)
     }
-  }
-
-  function openInspectDetail() {
-    const part = selected ?? 'elbow'
-    const contact = DETAIL_JOINT[part]
-    if (!contact) return
-    setJointsReload((n) => n + 1)
-    setDetail(contact)
   }
 
   if (detail) {
@@ -1236,9 +1365,9 @@ export function Smart3DView({
 
   /** Overlay only shows orbit when ready; Player/Pro keep scrubbing their own clip. */
   const pictureUri = layer === 'overlay' ? (reveal ? playbackUri : null) : playbackUri
-  const overlayShotTitle = [contactJoints?.shotLabel?.trim(), t('analysis.viewAnglesPage.phases.followThrough')]
-    .filter(Boolean)
-    .join(' | ')
+  const canOverlayViews = layer === 'overlay' && Boolean(hologram.orbitVideo || hologram.image)
+  /** Overlay shows the GLB figures stacked instead of the two orbit clips. */
+  const overlayModels: boolean = layer === 'overlay'
 
   return (
     <View style={styles.screen}>
@@ -1263,107 +1392,220 @@ export function Smart3DView({
       ) : (
       <View style={styles.main3d}>
       <ResultSectionPill tabs={tabs} value={uiLayer} onChange={setUiLayer} trackStyle={styles.layerPill} />
-      <>
-      <View
-        style={[
-          styles.stageRow,
-          styles.stageRowFill,
-          railOnRight && styles.stageRowRailRight,
-        ]}
-      >
+      {isCompare ? (
+        <ScrollView
+          style={styles.compareScroll}
+          contentContainerStyle={[styles.compareContent, { paddingBottom: 16 + insets.bottom }]}
+          showsVerticalScrollIndicator={false}
+          testID="smart3d-compare"
+        >
+          <View style={styles.compareCard} testID="smart3d-compare-models">
+            <Pressable
+              style={styles.compareHeads}
+              onLongPress={() => {
+                if (__DEV__) setShowDebugStick((v) => !v)
+              }}
+              delayLongPress={600}
+            >
+              <CompareHead
+                label={t('analysis.idealForm')}
+                accent={COMPARE_IDEAL}
+                headerBg="rgba(255, 255, 255, 0.1)"
+                icon={ICON_IDEAL}
+                fontFamily={theme.mediumFont}
+              />
+              <CompareHead
+                label={t('analysis.yourShot')}
+                accent={COMPARE_YOU}
+                headerBg="rgba(0, 72, 255, 0.25)"
+                icon={ICON_YOUR_SHOT}
+                fontFamily={theme.mediumFont}
+              />
+            </Pressable>
+            {limited3d ? (
+              <View style={styles.limited3dBanner} testID="smart3d-limited-3d">
+                <Text allowFontScaling={false} style={[styles.limited3dText, { fontFamily: theme.mediumFont }]}>
+                  {t('analysis.smart3dLimited3d')}
+                </Text>
+              </View>
+            ) : null}
+            <Smart3DModels
+              arrangement="side"
+              gender={gender}
+              playerTrack={motion.player}
+              idealTrack={motion.ideal}
+              playerBoneTrack={motion.playerBones}
+              idealBoneTrack={motion.idealBones}
+              view={figureView}
+              style={styles.compareCanvas}
+              onPlayTime={(t) => setPlayT(t)}
+              poseFrames={poseFrames}
+              impactFrame={impactFrame}
+              fps={fps}
+              racketSide={motion.side}
+              strokeOverride={playerStroke}
+              idealPoseFrames={idealPro?.frames}
+              idealImpactFrame={idealPro?.impactFrame ?? null}
+              idealFps={idealPro?.fps ?? fps}
+              idealStrokeOverride={idealPro?.stroke}
+              showDebugStick={showDebugStick}
+              showRacket
+              testID="smart3d-compare-glb"
+            />
+            {playMetrics.length ? (
+              <View style={styles.playMetrics} testID="smart3d-play-metrics">
+                {playMetrics.map((m) => (
+                  <View key={m.id} style={styles.playMetricCell}>
+                    <Text allowFontScaling={false} style={[styles.playMetricLabel, { fontFamily: theme.mediumFont }]}>
+                      {t(m.labelKey)}
+                    </Text>
+                    <Text allowFontScaling={false} style={[styles.playMetricVals, { fontFamily: theme.mediumFont }]}>
+                      {m.you != null ? `${Math.round(m.you)}°` : '—'}
+                      {' / '}
+                      {m.ideal != null ? `${Math.round(m.ideal)}°` : '—'}
+                      {m.diff != null ? (
+                        <Text style={{ color: Math.abs(m.diff) > 12 ? HIGH : GOOD }}>
+                          {`  ${m.diff > 0 ? '+' : ''}${Math.round(m.diff)}°`}
+                        </Text>
+                      ) : null}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {showDebugStick ? (
+              <Smart3DPoseScrub
+                frames={poseFrames}
+                impactFrame={impactFrame}
+                fps={fps}
+                playT={playT}
+                side={motion.side}
+                label={t('analysis.yourShot')}
+                fontFamily={theme.mediumFont}
+              />
+            ) : null}
+          </View>
+
+          {compareFixes.top ? (
+            <View style={styles.fixSection}>
+              <View style={styles.fixSectionHead}>
+                <View style={[styles.fixSectionIcon, styles.fixSectionIconHigh]}>
+                  <MaterialCommunityIcons name="target" size={18} color="#FF4D4D" />
+                </View>
+                <Text allowFontScaling={false} style={[styles.fixSectionTitle, { fontFamily: theme.mediumFont }]}>
+                  {t('analysis.topPriority')}
+                </Text>
+                <Text allowFontScaling={false} style={[styles.fixSectionSub, { fontFamily: theme.mediumFont }]}>
+                  {t('analysis.fixFirst')}
+                </Text>
+              </View>
+              <CompareFixRow
+                part={compareFixes.top.id}
+                you={compareFixes.top.you}
+                target={compareFixes.top.target}
+                diff={compareFixes.top.diff}
+                sev="high"
+                badge={3}
+                thumbUri={hologram.image}
+                onPress={() => pressPart(compareFixes.top!.id)}
+              />
+            </View>
+          ) : null}
+
+          {compareFixes.secondary.length ? (
+            <View style={styles.fixSection}>
+              <View style={styles.fixSectionHead}>
+                <View style={[styles.fixSectionIcon, styles.fixSectionIconMed]}>
+                  <MaterialCommunityIcons name="target" size={18} color={MEDIUM} />
+                </View>
+                <Text allowFontScaling={false} style={[styles.fixSectionTitle, { fontFamily: theme.mediumFont }]}>
+                  {t('analysis.secondaryFixes')}
+                </Text>
+                <Text allowFontScaling={false} style={[styles.fixSectionSub, { fontFamily: theme.mediumFont }]}>
+                  {t('analysis.improveNext')}
+                </Text>
+              </View>
+              {compareFixes.secondary.map((fix, i) => (
+                <CompareFixRow
+                  key={fix.id}
+                  part={fix.id}
+                  you={fix.you}
+                  target={fix.target}
+                  diff={fix.diff}
+                  sev="medium"
+                  badge={4 + i}
+                  thumbUri={hologram.image}
+                  onPress={() => pressPart(fix.id)}
+                  divider={i > 0}
+                />
+              ))}
+            </View>
+          ) : null}
+
+          {onDrills ? (
+            <GlowButton
+              label={t('analysis.drillExercises')}
+              onPress={onDrills}
+              testID="smart3d-compare-drills"
+              arrow
+            />
+          ) : null}
+        </ScrollView>
+      ) : (
+      <View style={styles.stageRow}>
       <BodyPartRail
         selected={selected}
         severityByPart={severityByPart}
         onSelect={pressPart}
         testIDPrefix="smart3d-part"
       />
-      <View style={styles.stageSlot}>
-      {isCompare ? (
-        <View style={styles.compareCard} testID="smart3d-compare-models">
-          <View style={styles.compareHeads}>
-            <CompareHead
-              label={t('analysis.idealForm')}
-              accent={COMPARE_IDEAL}
-              headerBg="rgba(255, 255, 255, 0.1)"
-              icon={ICON_IDEAL}
-              fontFamily={theme.mediumFont}
-            />
-            <CompareHead
-              label={t('analysis.yourShot')}
-              accent={COMPARE_YOU}
-              headerBg="rgba(0, 72, 255, 0.25)"
-              icon={ICON_YOUR_SHOT}
-              fontFamily={theme.mediumFont}
-            />
-          </View>
-          <View style={styles.compareStage}>
-            <Smart3DModels
-              arrangement="side"
-              gender={gender}
-              playerTrack={motion.player}
-              idealTrack={motion.ideal}
-              view={figureView}
-              fill
-              hideControls
-              testID="smart3d-compare-glb"
-            />
-            <Pressable
-              accessibilityRole="button"
-              onPress={openInspectDetail}
-              style={[styles.inspectPill, styles.compareInspect]}
-              testID="smart3d-compare-inspect"
-            >
-              <Image source={INSPECT_ICON} style={styles.inspectIcon} resizeMode="contain" />
-              <Text
-                allowFontScaling={false}
-                style={[styles.inspectPillText, { fontFamily: theme.mediumFont }]}
-              >
-                {t('analysis.inspect')}
+      {overlayModels ? (
+        <Smart3DModels
+          arrangement="stack"
+          gender={gender}
+          playerTrack={motion.player}
+          idealTrack={motion.ideal}
+          playerBoneTrack={motion.playerBones}
+          idealBoneTrack={motion.idealBones}
+          view={figureView}
+          style={styles.overlayCanvas}
+          fill
+          onPlayTime={(t) => setPlayT(t)}
+          poseFrames={poseFrames}
+          impactFrame={impactFrame}
+          fps={fps}
+          racketSide={motion.side}
+          idealPoseFrames={idealPro?.frames}
+          idealImpactFrame={idealPro?.impactFrame ?? null}
+          idealFps={idealPro?.fps ?? fps}
+          idealStrokeOverride={idealPro?.stroke}
+          strokeOverride={playerStroke}
+          showDebugStick={showDebugStick}
+          showRacket
+          testID="smart3d-overlay-glb"
+        >
+          <View style={styles.overlayLegend} pointerEvents="none">
+            <View style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: '#D9DEE8' }]} />
+              <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.idealForm')}
               </Text>
-            </Pressable>
-            <View style={styles.stageChrome} pointerEvents="box-none">
-              <Pressable
-                accessibilityRole="button"
-                onPress={snapToContact}
-                style={styles.contactPill}
-                testID="smart3d-compare-contact"
-              >
-                <Image source={CONTACT_ICON} style={styles.contactIcon} resizeMode="contain" />
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.contactPillText, { fontFamily: theme.mediumFont }]}
-                >
-                  {t('analysis.contactLabel')}
-                </Text>
-              </Pressable>
-              <View style={styles.zoomPill} testID="smart3d-compare-zoom">
-                <Text allowFontScaling={false} style={styles.zoomGlyph}>
-                  −
-                </Text>
-                <Text allowFontScaling={false} style={[styles.zoomPct, { fontFamily: theme.mediumFont }]}>
-                  {zoomPct}%
-                </Text>
-                <Text allowFontScaling={false} style={styles.zoomGlyph}>
-                  +
-                </Text>
-                <View style={styles.zoomDivider} />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Rotate model"
-                  onPress={() => turnFigure(1)}
-                  hitSlop={8}
-                  testID="smart3d-compare-rotate"
-                >
-                  <Ionicons name="refresh" size={16} color="#86A7D2" />
-                </Pressable>
-              </View>
+            </View>
+            <View style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: '#3D7BFF' }]} />
+              <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.yourShot')}
+              </Text>
             </View>
           </View>
-        </View>
+          <View style={styles.presetColumn} pointerEvents="box-none">
+            <SmartViewPresets value={modelPreset} onChange={pickModelPreset} />
+          </View>
+        </Smart3DModels>
       ) : (
       <View
         collapsable={false}
-        style={styles.stageFill}
+        style={styles.stage}
         onLayout={(e) => {
           stageWRef.current = e.nativeEvent.layout.width
           stageHRef.current = e.nativeEvent.layout.height
@@ -1617,228 +1859,108 @@ export function Smart3DView({
             </View>
           ) : null}
         </View>
-        {uiLayer === 'overlay' ? (
-          <>
-            <View style={styles.overlayTopChrome} pointerEvents="box-none">
-              <View style={styles.overlayTitleBlock} pointerEvents="none">
-                {overlayShotTitle ? (
-                  <Text
-                    allowFontScaling={false}
-                    numberOfLines={1}
-                    style={[styles.overlayShotTitle, { fontFamily: theme.mediumFont }]}
-                  >
-                    {overlayShotTitle}
-                  </Text>
-                ) : null}
-                <View style={styles.overlayMovementRow}>
-                  <View style={styles.overlayMovementDot} />
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.overlayMovementLabel, { fontFamily: theme.mediumFont }]}
-                  >
-                    {t('analysis.yourMovement')}
-                  </Text>
-                </View>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={openInspectDetail}
-                style={styles.inspectPill}
-                testID="smart3d-inspect"
-              >
-                <Image source={INSPECT_ICON} style={styles.inspectIcon} resizeMode="contain" />
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.inspectPillText, { fontFamily: theme.mediumFont }]}
-                >
-                  {t('analysis.inspect')}
-                </Text>
-              </Pressable>
-            </View>
-            <View style={styles.stageChrome} pointerEvents="box-none">
-              <Pressable
-                accessibilityRole="button"
-                onPress={snapToContact}
-                style={styles.contactPill}
-                testID="smart3d-contact"
-              >
-                <Image source={CONTACT_ICON} style={styles.contactIcon} resizeMode="contain" />
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.contactPillText, { fontFamily: theme.mediumFont }]}
-                >
-                  {t('analysis.contactLabel')}
-                </Text>
-              </Pressable>
-              <View style={styles.zoomPill} testID="smart3d-zoom">
-                <Text allowFontScaling={false} style={styles.zoomGlyph}>
-                  −
-                </Text>
-                <Text allowFontScaling={false} style={[styles.zoomPct, { fontFamily: theme.mediumFont }]}>
-                  {zoomPct}%
-                </Text>
-                <Text allowFontScaling={false} style={styles.zoomGlyph}>
-                  +
-                </Text>
-                <View style={styles.zoomDivider} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => showOrbitFrame(0)}
-                  hitSlop={8}
-                  testID="smart3d-zoom-reset"
-                >
-                  <Ionicons name="refresh" size={16} color="#86A7D2" />
-                </Pressable>
-              </View>
-            </View>
-          </>
+        {/* Sibling of the video clip so AVPlayerLayer / markers cannot sit above the View buttons. */}
+        {canOverlayViews ? (
+          <View style={styles.presetColumn} pointerEvents="box-none">
+            <SmartViewPresets value={viewPreset} onChange={setViewPreset} />
+          </View>
         ) : null}
       </View>
       )}
       </View>
-      </View>
-      {showAnalysisChrome ? (
-        <View style={styles.overlayBottom} testID="smart3d-overlay-bottom">
-          <View style={styles.scrubRow}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setOverlayPlaying((p) => !p)}
-              style={styles.playBtn}
-              testID="smart3d-overlay-play"
-            >
-              {overlayPlaying ? (
-                <View style={styles.playBtnPause}>
-                  <Ionicons name="pause" size={18} color="#B8D4FF" />
-                </View>
-              ) : (
-                <Image source={PLAY_ICON} style={styles.playBtnIcon} resizeMode="contain" />
-              )}
-            </Pressable>
-            <Text allowFontScaling={false} style={[styles.scrubTime, { fontFamily: theme.mediumFont }]}>
-              {fmtSec(currentSec)}
-            </Text>
-            <View
-              style={styles.scrubTrack}
-              onLayout={(e) => {
-                scrubWidthRef.current = e.nativeEvent.layout.width
-              }}
-              {...scrubPan.panHandlers}
-              testID="smart3d-scrub-track"
-            >
-              <View pointerEvents="none" style={styles.scrubRail} />
-              <View
-                pointerEvents="none"
-                style={[styles.scrubFill, { width: `${Math.max(0, Math.min(1, scrubProgress)) * 100}%` }]}
-              />
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.scrubThumb,
-                  { left: `${Math.max(0, Math.min(1, scrubProgress)) * 100}%` },
-                ]}
-              />
-            </View>
-            <Text allowFontScaling={false} style={[styles.scrubTime, { fontFamily: theme.mediumFont }]}>
-              {fmtSec(durationSec)}
-            </Text>
-          </View>
-
-          <View style={styles.metricsPipeline}>
-            <View style={styles.metricCol}>
-              <Text allowFontScaling={false} style={[styles.metricTitle, { fontFamily: theme.mediumFont }]}>
-                {t(`analysis.viewAnglesPage.joints.${metricPart}`)} angle
-              </Text>
-              <View style={styles.metricCompare}>
-                <View style={styles.metricHalf}>
-                  <View style={styles.metricWho}>
-                    <View style={[styles.metricDot, styles.metricDotYou]} />
-                    <Text allowFontScaling={false} style={[styles.metricWhoLabel, { fontFamily: theme.regularFont }]}>
-                      Player
-                    </Text>
-                  </View>
-                  <Text allowFontScaling={false} style={[styles.metricValueYou, { fontFamily: theme.mediumFont }]}>
-                    {liveAngle != null ? `${Math.round(liveAngle)}°` : '—'}
-                  </Text>
-                </View>
-                <View style={styles.metricPipe} />
-                <View style={styles.metricHalf}>
-                  <View style={styles.metricWho}>
-                    <View style={[styles.metricDot, styles.metricDotRef]} />
-                    <Text allowFontScaling={false} style={[styles.metricWhoLabel, { fontFamily: theme.regularFont }]}>
-                      Reference
-                    </Text>
-                  </View>
-                  <Text allowFontScaling={false} style={[styles.metricValueRef, { fontFamily: theme.mediumFont }]}>
-                    {refAngle != null ? `${Math.round(refAngle)}°` : '—'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-            <View style={styles.metricsVPipe} />
-            <View style={styles.metricCol}>
-              <Text allowFontScaling={false} style={[styles.metricTitle, { fontFamily: theme.mediumFont }]}>
-                {t(`analysis.viewAnglesPage.joints.${metricPart}`)}–torso distance
-              </Text>
-              <View style={styles.metricCompare}>
-                <View style={styles.metricHalf}>
-                  <View style={styles.metricWho}>
-                    <View style={[styles.metricDot, styles.metricDotYou]} />
-                    <Text allowFontScaling={false} style={[styles.metricWhoLabel, { fontFamily: theme.regularFont }]}>
-                      Player
-                    </Text>
-                  </View>
-                  <Text allowFontScaling={false} style={[styles.metricValueYou, { fontFamily: theme.mediumFont }]}>
-                    {liveTorsoDist != null ? `${liveTorsoDist}%` : '—'}
-                  </Text>
-                </View>
-                <View style={styles.metricPipe} />
-                <View style={styles.metricHalf}>
-                  <View style={styles.metricWho}>
-                    <View style={[styles.metricDot, styles.metricDotRef]} />
-                    <Text allowFontScaling={false} style={[styles.metricWhoLabel, { fontFamily: theme.regularFont }]}>
-                      Reference
-                    </Text>
-                  </View>
-                  <Text allowFontScaling={false} style={[styles.metricValueRef, { fontFamily: theme.mediumFont }]}>
-                    {contactReading?.pro != null ? `${Math.round(Math.abs(contactReading.pro))}%` : '—'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-            <View style={styles.metricsVPipe} />
-            <Text allowFontScaling={false} style={[styles.metricsNote, { fontFamily: theme.regularFont }]}>
-              Of illustrative model height{'\n'}Illustrative movement
-            </Text>
-          </View>
-
-          <View style={styles.metricsHPipe} />
-
-          <View style={styles.partLabelRow}>
-            <Image source={HUMAN_BODY_DOT} style={styles.partHuman} resizeMode="contain" />
-            <View style={styles.partLabelCopy}>
-              <Text allowFontScaling={false} style={[styles.partTitle, { fontFamily: theme.mediumFont }]}>
-                {t(`analysis.viewAnglesPage.joints.${metricPart}`)}
-              </Text>
-              <Text allowFontScaling={false} style={[styles.partCloser, { fontFamily: theme.regularFont }]}>
-                A closer look at the adjustment.
-              </Text>
-            </View>
-            <Text allowFontScaling={false} style={[styles.partHint, { fontFamily: theme.regularFont }]}>
-              Follow the {t(`analysis.viewAnglesPage.joints.${metricPart}`).toLowerCase()} through preparation
-              and contact. The silver reference makes the difference easier to see.
-            </Text>
-          </View>
-        </View>
-      ) : null}
-      </>
+      )}
       </View>
       )}
     </View>
   )
 }
 
+function CompareFixRow({
+  part,
+  you,
+  target,
+  diff,
+  sev,
+  badge,
+  thumbUri,
+  onPress,
+  divider = false,
+}: {
+  part: BodyPart
+  you: number | null
+  target: number | null
+  diff: number | null
+  sev: 'high' | 'medium'
+  badge: number
+  thumbUri: string | null
+  onPress: () => void
+  divider?: boolean
+}) {
+  const { t } = useTranslation()
+  const { theme } = useContext(ThemeContext)
+  const tone = sev === 'high' ? '#E53C3C' : MEDIUM
+  const pillLabel = sev === 'high' ? t('analysis.mistakeHighPriority') : t('analysis.adjustPriority')
+  const titleKey = FIX_TITLE[part] ?? `analysis.viewAnglesPage.joints.${part}`
+  const fmt = (n: number) => `${Math.round(n)}°`
+  const fmtDiff = (n: number) => `${n > 0 ? '+' : ''}${Math.round(n)}°`
+
+  return (
+    <>
+      {divider ? <View style={styles.fixDivider} /> : null}
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        style={styles.fixRow}
+        testID={`smart3d-compare-fix-${part}`}
+      >
+        <View style={styles.fixThumb}>
+          {thumbUri ? (
+            <Image source={{ uri: thumbUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          ) : (
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: '#041641' }]} />
+          )}
+          <View style={[styles.fixBadge, { backgroundColor: tone }]}>
+            <Text allowFontScaling={false} style={[styles.fixBadgeText, { fontFamily: theme.boldFont ?? theme.semiBoldFont }]}>
+              {badge}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.fixCopy}>
+          <View style={styles.fixTitleRow}>
+            <BodyPartIcon id={part} size={20} severity={sev} />
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.fixTitle, { fontFamily: theme.mediumFont }]}>
+              {t(titleKey)}
+            </Text>
+          </View>
+          <View style={styles.fixMetrics}>
+            <Text allowFontScaling={false} style={[styles.fixYou, { color: tone, fontFamily: theme.mediumFont }]}>
+              {you != null ? fmt(you) : '—'}
+            </Text>
+            <View style={styles.fixMeta}>
+              <Text allowFontScaling={false} style={[styles.fixMetaLine, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.viewAnglesPage.target')}
+                <Text style={{ color: GOOD }}>{target != null ? fmt(target) : '—'}</Text>
+              </Text>
+              <Text allowFontScaling={false} style={[styles.fixMetaLine, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.viewAnglesPage.difference')}
+                <Text style={{ color: tone }}>{diff != null ? fmtDiff(diff) : '—'}</Text>
+              </Text>
+            </View>
+          </View>
+        </View>
+        <View style={[styles.fixPill, { borderColor: tone, backgroundColor: sev === 'high' ? 'rgba(255,0,4,0.2)' : 'rgba(255,128,0,0.15)' }]}>
+          <Text allowFontScaling={false} numberOfLines={1} style={[styles.fixPillText, { color: sev === 'high' ? '#FF7676' : MEDIUM, fontFamily: theme.mediumFont }]}>
+            {pillLabel}
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color="#86A7D2" />
+      </Pressable>
+    </>
+  )
+}
+
 const styles = StyleSheet.create({
-  // Match space under the mode pills (`modePill` marginBottom: 10).
+  // Match space under the mode pills (`modePill` marginBottom: 16).
   screen: { flex: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
   titleRow: {
     flexDirection: 'row',
@@ -1846,11 +1968,10 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     marginBottom: 10,
   },
-  modePill: { marginBottom: 10 },
+  modePill: { marginBottom: 16 },
   layerPill: { marginBottom: 0 },
   main3d: { flex: 1, minHeight: 0, gap: 10, alignSelf: 'stretch' },
-  /** Player / Ideal Form — original full-bleed stage. */
-  stageFill: {
+  stage: {
     flex: 1,
     alignSelf: 'stretch',
     minWidth: 0,
@@ -1859,15 +1980,9 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#0066FF',
     backgroundColor: '#020A1C',
+    // Must clip: the COVER video fills this rectangular stage edge-to-edge.
     overflow: 'hidden',
     boxShadow: 'inset 0px 0px 50px 0px rgba(0, 102, 255, 0.5)',
-  },
-  stageSlot: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 0,
-    alignItems: 'stretch',
-    justifyContent: 'flex-start',
   },
   stageClip: {
     ...StyleSheet.absoluteFillObject,
@@ -1887,6 +2002,30 @@ const styles = StyleSheet.create({
     zIndex: 6,
   },
   framePassFill: { height: 2, borderRadius: 1, backgroundColor: '#7AECFF' },
+  presetColumn: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
+    zIndex: 50,
+    elevation: 50,
+  },
+  presets: { gap: 8 },
+  preset: {
+    width: 72,
+    height: 56,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(91, 108, 255, 0.55)',
+    backgroundColor: 'rgba(5, 14, 40, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 4,
+    zIndex: 51,
+    elevation: 51,
+  },
+  presetOn: { borderColor: '#7AECFF', backgroundColor: 'rgba(20, 60, 160, 0.9)' },
+  presetLabel: { color: UI.text, fontSize: 10, textAlign: 'center' },
   markersLayer: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 10,
@@ -1942,186 +2081,14 @@ const styles = StyleSheet.create({
   },
   proMissingLabel: { color: '#BFE6FF', fontSize: 15, lineHeight: 21, textAlign: 'center' },
   stageRow: {
+    flex: 1,
     flexDirection: 'row',
     gap: RAIL_GAP,
+    alignItems: 'stretch',
     alignSelf: 'stretch',
+    minHeight: 0,
     minWidth: 0,
   },
-  stageRowFill: {
-    flex: 1,
-    alignItems: 'stretch',
-    minHeight: 0,
-  },
-  stageRowRailRight: {
-    flexDirection: 'row-reverse',
-  },
-  overlayTopChrome: {
-    position: 'absolute',
-    top: 10,
-    left: 12,
-    right: 12,
-    zIndex: 55,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  overlayTitleBlock: { flex: 1, minWidth: 0, gap: 4 },
-  overlayShotTitle: { color: 'rgba(255,255,255,0.85)', fontSize: 12 },
-  overlayMovementRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  overlayMovementDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#4DA6FF',
-  },
-  overlayMovementLabel: { color: '#4DA6FF', fontSize: 12 },
-  inspectPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#0066FF',
-    backgroundColor: 'rgba(4, 22, 65, 0.92)',
-  },
-  inspectIcon: { width: 16, height: 16 },
-  inspectPillText: { color: '#86A7D2', fontSize: 12 },
-  stageChrome: {
-    position: 'absolute',
-    left: 10,
-    right: 10,
-    bottom: 10,
-    zIndex: 55,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  contactPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#0066FF',
-    backgroundColor: 'rgba(4, 22, 65, 0.92)',
-  },
-  contactIcon: { width: 16, height: 16 },
-  contactPillText: { color: '#86A7D2', fontSize: 12 },
-  zoomPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#0066FF',
-    backgroundColor: 'rgba(4, 22, 65, 0.92)',
-  },
-  zoomGlyph: { color: '#B8D4FF', fontSize: 16, lineHeight: 18 },
-  zoomPct: { color: '#FFFFFF', fontSize: 12, minWidth: 40, textAlign: 'center' },
-  zoomDivider: { width: 1, height: 16, backgroundColor: 'rgba(134,167,210,0.45)' },
-  overlayBottom: { gap: 12, paddingTop: 4 },
-  scrubRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  playBtn: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playBtnIcon: { width: 44, height: 44 },
-  playBtnPause: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#0B2A6B',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scrubTime: { color: '#86A7D2', fontSize: 11, minWidth: 42 },
-  scrubTrack: {
-    flex: 1,
-    height: 28,
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
-  scrubRail: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 8,
-    top: 10,
-    borderRadius: 999,
-    backgroundColor: '#060E1F',
-  },
-  scrubFill: {
-    position: 'absolute',
-    left: 0,
-    height: 8,
-    top: 10,
-    borderRadius: 999,
-    backgroundColor: '#7B9ACC',
-  },
-  scrubThumb: {
-    position: 'absolute',
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#7B9ACC',
-    marginLeft: -8,
-    top: 6,
-  },
-  metricsPipeline: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  metricCol: { flex: 1, minWidth: 0, gap: 6 },
-  metricTitle: { color: '#FFFFFF', fontSize: 12 },
-  metricCompare: { flexDirection: 'row', alignItems: 'flex-start' },
-  metricHalf: { flex: 1, minWidth: 0, gap: 2 },
-  metricWho: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  metricDot: { width: 6, height: 6, borderRadius: 3 },
-  metricDotYou: { backgroundColor: '#4DA6FF' },
-  metricDotRef: { backgroundColor: '#D9DEE8' },
-  metricWhoLabel: { color: 'rgba(134,167,210,0.9)', fontSize: 10 },
-  metricValueYou: { color: '#8EC5FF', fontSize: 18, lineHeight: 22 },
-  metricValueRef: { color: '#FFFFFF', fontSize: 18, lineHeight: 22 },
-  metricPipe: {
-    width: 1,
-    alignSelf: 'stretch',
-    marginHorizontal: 8,
-    backgroundColor: 'rgba(0, 102, 255, 0.45)',
-  },
-  metricsVPipe: {
-    width: 1,
-    alignSelf: 'stretch',
-    backgroundColor: 'rgba(0, 102, 255, 0.45)',
-  },
-  metricsNote: {
-    width: 72,
-    color: 'rgba(134,167,210,0.75)',
-    fontSize: 9,
-    lineHeight: 12,
-    paddingTop: 2,
-  },
-  metricsHPipe: {
-    height: 1,
-    alignSelf: 'stretch',
-    backgroundColor: 'rgba(0, 102, 255, 0.45)',
-  },
-  partLabelRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  partHuman: { width: 40, height: 52 },
-  partLabelCopy: { flexShrink: 0, maxWidth: 110, gap: 2 },
-  partTitle: { color: '#FFFFFF', fontSize: 18 },
-  partCloser: { color: '#FFFFFF', fontSize: 11, lineHeight: 15 },
-  partHint: { flex: 1, minWidth: 0, color: 'rgba(134,167,210,0.9)', fontSize: 11, lineHeight: 15 },
   kineticWrap: { flex: 1 },
   viewChip: {
     flexDirection: 'row',
@@ -2135,24 +2102,48 @@ const styles = StyleSheet.create({
     boxShadow: 'inset 0px 0px 16px 0px rgba(0, 72, 255, 0.25)',
   },
   viewChipText: { color: '#FFFFFF', fontSize: 9 },
+  compareScroll: { flex: 1, minHeight: 0 },
+  compareContent: { gap: 10 },
   compareCard: {
-    flex: 1,
-    minHeight: 0,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: COMPARE_YOU,
+    overflow: 'hidden',
+    backgroundColor: '#030A17',
+    paddingBottom: 12,
+  },
+  compareHeads: { flexDirection: 'row' },
+  compareCanvas: { height: 320 },
+  limited3dBanner: {
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 128, 0, 0.18)',
+  },
+  limited3dText: { color: '#FFB86A', fontSize: 12, lineHeight: 16 },
+  playMetrics: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255,255,255,0.12)',
+  },
+  playMetricCell: { flex: 1 },
+  playMetricLabel: { color: 'rgba(255,255,255,0.55)', fontSize: 11, marginBottom: 2 },
+  playMetricVals: { color: '#FFFFFF', fontSize: 13 },
+  overlayCanvas: {
     borderRadius: 20,
     borderWidth: 2,
     borderColor: '#0066FF',
-    overflow: 'hidden',
-    backgroundColor: '#030A17',
-    boxShadow: 'inset 0px 0px 50px 0px rgba(0, 102, 255, 0.45)',
   },
-  compareHeads: { flexDirection: 'row' },
-  compareStage: { flex: 1, minHeight: 0, position: 'relative' },
-  compareInspect: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    zIndex: 55,
-  },
+  overlayLegend: { position: 'absolute', left: 10, top: 10, gap: 6, zIndex: 40 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  legendText: { color: '#FFFFFF', fontSize: 11 },
   compareCardHead: {
     flex: 1,
     minWidth: 0,

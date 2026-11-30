@@ -1105,9 +1105,12 @@ export function Technique() {
           typeof overlayBody?.total_frames === 'number' && overlayBody.total_frames > 0
             ? overlayBody.total_frames
             : null
+        const worldN = rows.filter((f) => f.world && Object.keys(f.world).length >= 8).length
         console.log('[Technique] pose-overlay loaded', {
           analysisId,
           returned: rows.length,
+          worldFrames: worldN,
+          worldRatio: rows.length ? (worldN / rows.length).toFixed(3) : null,
           totalSamples,
           totalFrames: tf,
           ratio:

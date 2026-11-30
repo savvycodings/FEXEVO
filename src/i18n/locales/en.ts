@@ -777,6 +777,8 @@ export const en = {
     smart3dOrbitHint: "Slide right to turn forward, left to turn back",
     smart3dOrbitFailed: "Could not build the orbit video.",
     smart3dProMissing: "No Ideal Form reference for this shot yet.",
+    smart3dLimited3d:
+      "Limited depth — this analysis has image pose only (no world landmarks stored). The figure still follows your shot. Re-analyze after the Modal world-landmark deploy to get full depth.",
     jointAngleTitle: "{{joint}} Angle",
     contactPhase: "Contact Phase",
     view3d: "3D View",

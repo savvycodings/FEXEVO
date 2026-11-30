@@ -1,8 +1,8 @@
 import type { LandmarkPoint, PoseFrameRow } from '../../lib/techniquePose'
 
 /**
- * Whole-body pose of a Smart 3D figure at one moment. The GLB figures have no skeleton, so
- * the swing is carried by turning, leaning and dropping the whole body.
+ * Whole-body root of a Smart 3D figure at one moment (turn / lean / drop). Limb articulation
+ * lives in `smart3dBones.ts` and drives the skinned v13 rig.
  */
 export type MotionSample = {
   /** Turn about the vertical axis, radians (0 = facing the camera). */

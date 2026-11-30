@@ -20,9 +20,14 @@ export const MEDIAPIPE_POSE_CONNECTIONS: [string, string][] = [
 
 export type LandmarkPoint = { x: number; y: number; visibility?: number; z?: number }
 
+/** MediaPipe world landmarks (meters, hip-centered; y typically down). */
+export type WorldLandmarkPoint = { x: number; y: number; z: number }
+
 export type PoseFrameRow = {
   frame: number
   landmarks: Record<string, LandmarkPoint>
+  /** Optional 3D world joints from analyze — preferred for Smart 3D retarget. */
+  world?: Record<string, WorldLandmarkPoint> | null
   racket_bbox?: [number, number, number, number] | null
   racket_conf?: number | null
   racket_hand?: 'left' | 'right' | null
@@ -79,9 +84,30 @@ export function normalizePoseData(raw: unknown): PoseFrameRow[] {
       typeof r.ball_conf === 'number' && Number.isFinite(r.ball_conf)
         ? r.ball_conf
         : null
+    const worldRaw = r.world
+    let world: Record<string, WorldLandmarkPoint> | null = null
+    if (worldRaw && typeof worldRaw === 'object' && !Array.isArray(worldRaw)) {
+      const w: Record<string, WorldLandmarkPoint> = {}
+      for (const [name, p] of Object.entries(worldRaw as Record<string, unknown>)) {
+        if (!p || typeof p !== 'object') continue
+        const pt = p as Record<string, unknown>
+        if (
+          typeof pt.x === 'number' &&
+          typeof pt.y === 'number' &&
+          typeof pt.z === 'number' &&
+          Number.isFinite(pt.x) &&
+          Number.isFinite(pt.y) &&
+          Number.isFinite(pt.z)
+        ) {
+          w[name] = { x: pt.x, y: pt.y, z: pt.z }
+        }
+      }
+      if (Object.keys(w).length) world = w
+    }
     out.push({
       frame,
       landmarks: lm as Record<string, LandmarkPoint>,
+      world,
       racket_bbox,
       racket_conf,
       racket_hand,
@@ -90,6 +116,13 @@ export function normalizePoseData(raw: unknown): PoseFrameRow[] {
     })
   }
   return out.sort((x, y) => x.frame - y.frame)
+}
+
+/** True when enough frames carry MediaPipe world joints for 3D retarget. */
+export function poseFramesHaveWorld(frames: PoseFrameRow[] | undefined, minRatio = 0.5): boolean {
+  if (!frames?.length) return false
+  const withWorld = frames.filter((f) => f.world && Object.keys(f.world).length >= 8).length
+  return withWorld / frames.length >= minRatio
 }
 
 export function resolveTotalFrames(
