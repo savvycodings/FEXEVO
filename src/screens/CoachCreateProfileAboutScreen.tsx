@@ -7,15 +7,15 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
-import { GlowButton, TextButton, UI } from '../components/ui'
+import { GlowButton, UI } from '../components/ui'
 import { CoachCreateProfileProgress } from '../components/CoachCreateProfileProgress'
 import { CoachCreateProfilePickModal } from '../components/CoachCreateProfilePickModal'
 import {
   COACH_CERTIFICATION_KEYS,
   COACH_EXPERIENCE_KEYS,
+  certificationDisplayLabel,
   certificationI18nKey,
   experienceI18nKey,
-  type CoachCertificationKey,
   type CoachExperienceKey,
 } from '../lib/coachCreateProfileCatalog'
 import {
@@ -51,7 +51,7 @@ export function CoachCreateProfileAboutScreen() {
   const [about, setAbout] = useState('')
   const [experience, setExperience] = useState<CoachExperienceKey | null>(null)
   const [specialties, setSpecialties] = useState<CoachSpecialtyKey[]>([])
-  const [certifications, setCertifications] = useState<CoachCertificationKey[]>([])
+  const [certifications, setCertifications] = useState<string[]>([])
   const [pick, setPick] = useState<PickKind>(null)
   const [hydrated, setHydrated] = useState(false)
 
@@ -66,7 +66,7 @@ export function CoachCreateProfileAboutScreen() {
         if (a.experience) setExperience(a.experience as CoachExperienceKey)
         if (a.specialties?.length) setSpecialties(a.specialties as CoachSpecialtyKey[])
         if (a.certifications?.length) {
-          setCertifications(a.certifications as CoachCertificationKey[])
+          setCertifications(a.certifications.filter((c): c is string => typeof c === 'string' && c.trim().length > 0))
         }
       }
       setHydrated(true)
@@ -127,7 +127,7 @@ export function CoachCreateProfileAboutScreen() {
       : t('coachCreateProfile.specialtiesHint')
   const certificationsSummary =
     certifications.length > 0
-      ? certifications.map((k) => t(certificationI18nKey(k))).join(', ')
+      ? certifications.map((k) => certificationDisplayLabel(k, t)).join(', ')
       : t('coachCreateProfile.certificationsHint')
 
   const canContinue =
@@ -256,13 +256,6 @@ export function CoachCreateProfileAboutScreen() {
           style={styles.continue}
           testID="coach-create-profile-about-continue"
         />
-        {/* TEMP: remove before ship */}
-        <TextButton
-          label={t('coachCreateProfile.skipDev')}
-          onPress={onContinue}
-          testID="coach-create-profile-about-skip"
-          style={styles.skip}
-        />
       </KeyboardAwareScrollView>
 
       <CoachCreateProfilePickModal
@@ -272,6 +265,7 @@ export function CoachCreateProfileAboutScreen() {
         selected={pickSelected}
         multiple={pick !== 'experience'}
         max={pick === 'specialties' ? MAX_COACH_SPECIALTIES : undefined}
+        allowOther={pick === 'certifications'}
         hint={
           pick === 'specialties'
             ? t('coachCreateProfile.specialtiesPickHint', { max: MAX_COACH_SPECIALTIES })
@@ -285,7 +279,7 @@ export function CoachCreateProfileAboutScreen() {
           } else if (pick === 'specialties') {
             setSpecialties(next as CoachSpecialtyKey[])
           } else if (pick === 'certifications') {
-            setCertifications(next as CoachCertificationKey[])
+            setCertifications(next)
           }
         }}
         onClose={() => setPick(null)}
@@ -437,10 +431,6 @@ function getStyles(theme: {
       marginBottom: 28,
     },
     continue: {
-      alignSelf: 'stretch',
-    },
-    skip: {
-      marginTop: 10,
       alignSelf: 'stretch',
     },
   })

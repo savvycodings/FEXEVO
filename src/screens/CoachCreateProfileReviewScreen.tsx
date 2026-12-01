@@ -18,8 +18,8 @@ import { ThemeContext } from '../context'
 import { GlowButton, UI } from '../components/ui'
 import { CoachCreateProfileProgress } from '../components/CoachCreateProfileProgress'
 import {
-  clearCoachCreateProfileDraft,
   loadCoachCreateProfileDraft,
+  setCoachCreateProfileCompleted,
   type CoachCreateProfileDraft,
 } from '../lib/coachCreateProfileDraft'
 import { useCoachCreateProfileLeaveGuard } from '../hooks/useCoachCreateProfileLeaveGuard'
@@ -148,7 +148,8 @@ export function CoachCreateProfileReviewScreen() {
 
   const onPublish = useCallback(() => {
     void (async () => {
-      await clearCoachCreateProfileDraft()
+      // Keep the local draft so the You-tab Figma profile can render until BE persists.
+      await setCoachCreateProfileCompleted(true)
       exitFlow()
     })()
   }, [exitFlow])

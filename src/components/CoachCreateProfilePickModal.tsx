@@ -1,4 +1,4 @@
-import React, { useContext, useMemo } from 'react'
+import React, { useContext, useEffect, useMemo, useState } from 'react'
 import {
   Modal,
   View,
@@ -6,8 +6,11 @@ import {
   StyleSheet,
   Pressable,
   ScrollView,
+  TextInput,
   useWindowDimensions,
+  Keyboard,
 } from 'react-native'
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +26,7 @@ type Props = {
   visible: boolean
   title: string
   options: readonly CoachCreateProfilePickOption[]
-  /** Selected keys. For single-select, at most one. */
+  /** Selected keys. For single-select, at most one. Custom “Other” values are free-text labels. */
   selected: readonly string[]
   onChange: (next: string[]) => void
   onClose: () => void
@@ -31,6 +34,8 @@ type Props = {
   multiple?: boolean
   max?: number
   hint?: string
+  /** Show an “Other” row that opens a text field to add custom entries (certifications). */
+  allowOther?: boolean
 }
 
 /** Bottom-sheet multi/single picker for create-profile rows. */
@@ -44,6 +49,7 @@ export function CoachCreateProfilePickModal({
   multiple = true,
   max,
   hint,
+  allowOther = false,
 }: Props) {
   const { theme } = useContext(ThemeContext)
   const { t } = useTranslation()
@@ -51,6 +57,22 @@ export function CoachCreateProfilePickModal({
   const { height } = useWindowDimensions()
   const styles = useMemo(() => getStyles(theme), [theme])
   const atMax = multiple && max != null && selected.length >= max
+
+  const [addingOther, setAddingOther] = useState(false)
+  const [otherText, setOtherText] = useState('')
+
+  useEffect(() => {
+    if (!visible) {
+      setAddingOther(false)
+      setOtherText('')
+    }
+  }, [visible])
+
+  const catalogKeys = useMemo(() => new Set(options.map((o) => o.key)), [options])
+  const customSelected = useMemo(
+    () => selected.filter((k) => !catalogKeys.has(k)),
+    [catalogKeys, selected],
+  )
 
   function toggle(key: string) {
     if (!multiple) {
@@ -65,14 +87,29 @@ export function CoachCreateProfilePickModal({
     onChange([...selected, key])
   }
 
+  function commitOther() {
+    const label = otherText.trim()
+    if (!label) return
+    Keyboard.dismiss()
+    if (!selected.includes(label) && !atMax) {
+      onChange([...selected, label])
+    }
+    setOtherText('')
+    setAddingOther(false)
+  }
+
+  function removeCustom(label: string) {
+    onChange(selected.filter((k) => k !== label))
+  }
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalRoot}>
+      <KeyboardAvoidingView style={styles.modalRoot} behavior="padding">
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityRole="button" />
         <View
           style={[
             styles.sheet,
-            { maxHeight: height * 0.72, paddingBottom: Math.max(16, insets.bottom + 8) },
+            { maxHeight: height * 0.78, paddingBottom: Math.max(16, insets.bottom + 8) },
           ]}
         >
           <View style={styles.handle} />
@@ -87,46 +124,126 @@ export function CoachCreateProfilePickModal({
               {hint}
             </Text>
           ) : null}
-          <ScrollView
-            style={styles.list}
-            contentContainerStyle={styles.listInner}
-            showsVerticalScrollIndicator={false}
-          >
-            {options.map((opt) => {
-              const on = selected.includes(opt.key)
-              const disabled = multiple && !on && atMax
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => toggle(opt.key)}
-                  disabled={disabled}
-                  style={[styles.row, on && styles.rowOn, disabled && styles.rowDisabled]}
-                  accessibilityRole={multiple ? 'checkbox' : 'radio'}
-                  accessibilityState={{ checked: on, disabled }}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.rowLabel, on && styles.rowLabelOn, { fontFamily: theme.mediumFont }]}
+
+          {addingOther ? (
+            <View style={styles.otherBlock}>
+              <Text
+                allowFontScaling={false}
+                style={[styles.otherLabel, { fontFamily: theme.mediumFont }]}
+              >
+                {t('coachCreateProfile.certificationOtherPrompt')}
+              </Text>
+              <TextInput
+                allowFontScaling={false}
+                value={otherText}
+                onChangeText={setOtherText}
+                placeholder={t('coachCreateProfile.certificationOtherPlaceholder')}
+                placeholderTextColor="#4E6B94"
+                style={[styles.otherInput, { fontFamily: theme.regularFont }]}
+                autoFocus
+                returnKeyType="done"
+                blurOnSubmit
+                onSubmitEditing={commitOther}
+              />
+              <GlowButton
+                label={t('coachCreateProfile.done')}
+                variant="accent"
+                onPress={commitOther}
+                disabled={otherText.trim().length === 0}
+                style={styles.otherDone}
+                testID="coach-create-profile-other-done"
+              />
+            </View>
+          ) : (
+            <>
+              <ScrollView
+                style={styles.list}
+                contentContainerStyle={styles.listInner}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {options.map((opt) => {
+                  const on = selected.includes(opt.key)
+                  const disabled = multiple && !on && atMax
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => toggle(opt.key)}
+                      disabled={disabled}
+                      style={[styles.row, on && styles.rowOn, disabled && styles.rowDisabled]}
+                      accessibilityRole={multiple ? 'checkbox' : 'radio'}
+                      accessibilityState={{ checked: on, disabled }}
+                    >
+                      <Text
+                        allowFontScaling={false}
+                        style={[
+                          styles.rowLabel,
+                          on && styles.rowLabelOn,
+                          { fontFamily: theme.mediumFont },
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                      {on ? (
+                        <Ionicons name="checkmark-circle" size={22} color="#00B8FF" />
+                      ) : (
+                        <View style={styles.radioOff} />
+                      )}
+                    </Pressable>
+                  )
+                })}
+
+                {customSelected.map((label) => (
+                  <Pressable
+                    key={`custom-${label}`}
+                    onPress={() => removeCustom(label)}
+                    style={[styles.row, styles.rowOn]}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: true }}
                   >
-                    {opt.label}
-                  </Text>
-                  {on ? (
+                    <Text
+                      allowFontScaling={false}
+                      style={[styles.rowLabel, styles.rowLabelOn, { fontFamily: theme.mediumFont }]}
+                    >
+                      {label}
+                    </Text>
                     <Ionicons name="checkmark-circle" size={22} color="#00B8FF" />
-                  ) : (
-                    <View style={styles.radioOff} />
-                  )}
-                </Pressable>
-              )
-            })}
-          </ScrollView>
-          <GlowButton
-            label={t('coachCreateProfile.done')}
-            variant="accent"
-            onPress={onClose}
-            style={styles.done}
-          />
+                  </Pressable>
+                ))}
+
+                {allowOther ? (
+                  <Pressable
+                    onPress={() => {
+                      if (atMax) return
+                      setAddingOther(true)
+                    }}
+                    disabled={atMax}
+                    style={[styles.row, atMax && styles.rowDisabled]}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('coachCreateProfile.certificationOther')}
+                    testID="coach-create-profile-cert-other"
+                  >
+                    <Text
+                      allowFontScaling={false}
+                      style={[styles.rowLabel, { fontFamily: theme.mediumFont }]}
+                    >
+                      {t('coachCreateProfile.certificationOther')}
+                    </Text>
+                    <Ionicons name="add-circle-outline" size={22} color="#86A7D2" />
+                  </Pressable>
+                ) : null}
+              </ScrollView>
+
+              <GlowButton
+                label={t('coachCreateProfile.done')}
+                variant="accent"
+                onPress={onClose}
+                style={styles.done}
+              />
+            </>
+          )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   )
 }
@@ -206,6 +323,21 @@ function getStyles(theme: {
       borderWidth: 1.5,
       borderColor: 'rgba(134, 167, 210, 0.55)',
     },
+    otherBlock: { gap: 12, paddingBottom: 8 },
+    otherLabel: { color: '#FFFFFF', fontSize: 15 },
+    otherInput: {
+      minHeight: 48,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: '#07256D',
+      backgroundColor: '#041641',
+      color: '#FFFFFF',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontSize: 15,
+      boxShadow: '0px 0px 16px 0px #0048FF40 inset',
+    },
+    otherDone: { alignSelf: 'stretch' },
     done: {
       marginTop: 4,
     },

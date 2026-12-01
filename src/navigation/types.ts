@@ -42,6 +42,25 @@ export type YouTabStackParamList = {
   /** Coach create-profile wizard step 4 / 5. */
   CoachCreateProfileAvailability: undefined;
   CoachCreateProfileReview: undefined;
+  /** Completed coach You-tab: Photos & Videos gallery with All / Videos / Photos tabs. */
+  CoachYouMedia: {
+    name?: string;
+    location?: string;
+    imageUri?: string | null;
+    items?: {
+      id: string;
+      kind: "video" | "photo";
+      uri: string;
+      thumbUri?: string | null;
+      durationSec?: number | null;
+    }[];
+  };
+  /** DEV / preview: player-facing coach profile layout (Follow / Message / Book). */
+  CoachPublicProfile: {
+    name?: string;
+    location?: string;
+    imageUri?: string | null;
+  };
 };
 
 /** My Coach tab: list + per-student chat (keeps bottom tab bar visible on chat). */

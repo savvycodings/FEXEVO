@@ -19,7 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
-import { GlowButton, TextButton, UI } from '../components/ui'
+import { GlowButton, UI } from '../components/ui'
 import { CoachCreateProfileProgress } from '../components/CoachCreateProfileProgress'
 import { CoachCreateProfileWheelColumn } from '../components/CoachCreateProfileWheelColumn'
 import {
@@ -552,13 +552,6 @@ export function CoachCreateProfileAvailabilityScreen() {
           style={styles.continue}
           testID="coach-create-profile-availability-continue"
         />
-        {/* TEMP: remove before ship */}
-        <TextButton
-          label={t('coachCreateProfile.skipDev')}
-          onPress={onContinue}
-          testID="coach-create-profile-availability-skip"
-          style={styles.skip}
-        />
       </ScrollView>
 
       {/* Add time slot — scroll wheels + optional typed times */}
@@ -925,7 +918,6 @@ function getStyles(theme: {
       height: 9,
     },
     continue: { alignSelf: 'stretch' },
-    skip: { marginTop: 10, alignSelf: 'stretch' },
     modalRoot: {
       flex: 1,
       justifyContent: 'flex-end',

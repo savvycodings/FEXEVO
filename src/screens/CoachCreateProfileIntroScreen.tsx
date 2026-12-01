@@ -6,13 +6,18 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
-import { GlowButton, TextButton, UI } from '../components/ui'
+import { GlowButton, UI } from '../components/ui'
 import {
   loadCoachCreateProfileDraft,
   saveCoachCreateProfileDraft,
 } from '../lib/coachCreateProfileDraft'
 import { useCoachCreateProfileLeaveGuard } from '../hooks/useCoachCreateProfileLeaveGuard'
 import type { YouTabStackParamList } from '../navigation/types'
+
+type IntroProps = {
+  /** You-tab hub before publish: no back chevron. */
+  embeddedInYouTab?: boolean
+}
 
 const AVATAR_SETUP = require('../../assets/coachs/create-profile/avatar-setup.png')
 const ICON_BASIC = require('../../assets/coachs/create-profile/basic-info.png')
@@ -32,7 +37,9 @@ const CHECKLIST: { key: string; icon: number; labelKey: string }[] = [
 ]
 
 /** First step of the coach profile setup flow (Figma create-profile intro). */
-export function CoachCreateProfileIntroScreen() {
+export function CoachCreateProfileIntroScreen({
+  embeddedInYouTab = false,
+}: IntroProps = {}) {
   const navigation = useNavigation<Nav>()
   const insets = useSafeAreaInsets()
   const { theme } = useContext(ThemeContext)
@@ -67,7 +74,10 @@ export function CoachCreateProfileIntroScreen() {
     if (existing) await saveCoachCreateProfileDraft({})
   }, [])
 
-  useCoachCreateProfileLeaveGuard({ dirty: hasDraft, onSaveDraft: saveDraft })
+  useCoachCreateProfileLeaveGuard({
+    dirty: !embeddedInYouTab && hasDraft,
+    onSaveDraft: saveDraft,
+  })
 
   return (
     <View style={styles.root}>
@@ -76,15 +86,19 @@ export function CoachCreateProfileIntroScreen() {
         contentContainerStyle={[styles.scrollInner, { paddingBottom: Math.max(28, insets.bottom + 24) }]}
         showsVerticalScrollIndicator={false}
       >
-        <Pressable
-          onPress={() => navigation.goBack()}
-          hitSlop={10}
-          style={styles.backBtn}
-          accessibilityRole="button"
-          accessibilityLabel={t('common.goBack')}
-        >
-          <Ionicons name="chevron-back" size={28} color="#86A7D2" />
-        </Pressable>
+        {!embeddedInYouTab ? (
+          <Pressable
+            onPress={() => navigation.goBack()}
+            hitSlop={10}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t('common.goBack')}
+          >
+            <Ionicons name="chevron-back" size={28} color="#86A7D2" />
+          </Pressable>
+        ) : (
+          <View style={styles.backBtnPlaceholder} />
+        )}
 
         <Text allowFontScaling={false} style={[styles.title, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
           {t('coachCreateProfile.title')}
@@ -103,13 +117,6 @@ export function CoachCreateProfileIntroScreen() {
           onPress={() => navigation.navigate('CoachCreateProfileBasicInfo')}
           style={styles.getStarted}
           testID="coach-create-profile-get-started"
-        />
-        {/* TEMP: remove before ship — lets us walk the wizard without filling every step. */}
-        <TextButton
-          label={t('coachCreateProfile.skipDev')}
-          onPress={() => navigation.navigate('CoachCreateProfileBasicInfo')}
-          testID="coach-create-profile-intro-skip"
-          style={styles.skip}
         />
 
         <View style={styles.checklist}>
@@ -152,6 +159,10 @@ function getStyles(theme: {
       marginBottom: 8,
       marginLeft: -4,
     },
+    backBtnPlaceholder: {
+      height: 28,
+      marginBottom: 8,
+    },
     title: {
       color: '#FFFFFF',
       fontSize: 26,
@@ -179,10 +190,6 @@ function getStyles(theme: {
       height: 210,
     },
     getStarted: {
-      alignSelf: 'stretch',
-      marginBottom: 6,
-    },
-    skip: {
       alignSelf: 'stretch',
       marginBottom: 18,
     },

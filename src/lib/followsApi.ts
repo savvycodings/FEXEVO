@@ -3,8 +3,25 @@ import { authClient } from './auth-client'
 /** Follow targets the backend accepts (`/follows/:targetType/:targetId`). */
 export type FollowTargetType = 'coach' | 'country'
 
-export type FollowState = { following: boolean; followerCount: number }
+export type FollowState = {
+  following: boolean
+  followerCount: number
+  /** Present for coach targets: how many people/countries that coach follows. */
+  followingCount?: number
+}
 export type MyFollows = { coaches: string[]; countries: string[] }
+
+function errorMessage(err: unknown): string | null {
+  if (err == null) return null
+  if (typeof err === 'string' && err.trim()) return err.trim()
+  if (typeof err === 'object') {
+    const o = err as { message?: unknown; error?: unknown; statusText?: unknown }
+    if (typeof o.message === 'string' && o.message.trim()) return o.message.trim()
+    if (typeof o.error === 'string' && o.error.trim()) return o.error.trim()
+    if (typeof o.statusText === 'string' && o.statusText.trim()) return o.statusText.trim()
+  }
+  return null
+}
 
 function unwrap<T>(res: unknown): (T & { error?: unknown }) | null {
   if (res == null) return null
@@ -19,7 +36,14 @@ function targetPath(type: FollowTargetType, id: string): string {
 
 function toState(body: Partial<FollowState> | null): FollowState | null {
   if (!body || typeof body.following !== 'boolean') return null
-  return { following: body.following, followerCount: Number(body.followerCount) || 0 }
+  const state: FollowState = {
+    following: body.following,
+    followerCount: Number(body.followerCount) || 0,
+  }
+  if (typeof body.followingCount === 'number' && Number.isFinite(body.followingCount)) {
+    state.followingCount = Math.max(0, body.followingCount)
+  }
+  return state
 }
 
 /** Everything the signed-in user follows. Empty lists on any error, so lists still load. */
@@ -43,12 +67,24 @@ export async function fetchFollowState(type: FollowTargetType, id: string): Prom
 }
 
 async function write(method: 'PUT' | 'DELETE', type: FollowTargetType, id: string): Promise<FollowState> {
-  const res = await authClient
-    .$fetch<FollowState>(targetPath(type, id), { method, headers: { Accept: 'application/json' } })
-    .catch(() => null)
+  let res: unknown = null
+  let catchErr: unknown = null
+  try {
+    res = await authClient.$fetch<FollowState>(targetPath(type, id), {
+      method,
+      headers: { Accept: 'application/json' },
+    })
+  } catch (e) {
+    catchErr = e
+    res = null
+  }
   const state = toState(unwrap<FollowState>(res))
-  if (!state) throw new Error(method === 'PUT' ? 'Follow failed' : 'Unfollow failed')
-  return state
+  if (state) return state
+  const fromBody =
+    errorMessage((res as { error?: unknown } | null)?.error) ||
+    errorMessage((res as { data?: { error?: unknown } } | null)?.data?.error) ||
+    errorMessage(catchErr)
+  throw new Error(fromBody || (method === 'PUT' ? 'Follow failed' : 'Unfollow failed'))
 }
 
 /** Follow a coach or country. Throws on failure. */

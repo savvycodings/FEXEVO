@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
 const KEY = 'axevo.coachCreateProfile.draft.v1'
+const COMPLETED_KEY = 'axevo.coachCreateProfile.completed.v1'
 
 /** Lightweight wizard draft so Leave can persist progress across the create-profile flow. */
 export type CoachCreateProfileDraft = {
@@ -62,6 +63,25 @@ export async function saveCoachCreateProfileDraft(
 export async function clearCoachCreateProfileDraft(): Promise<void> {
   try {
     await AsyncStorage.removeItem(KEY)
+  } catch {
+    // ignore
+  }
+}
+
+/** Whether the coach has finished / published create-profile (local until BE persists). */
+export async function isCoachCreateProfileCompleted(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(COMPLETED_KEY)
+    return raw === '1' || raw === 'true'
+  } catch {
+    return false
+  }
+}
+
+export async function setCoachCreateProfileCompleted(value: boolean): Promise<void> {
+  try {
+    if (value) await AsyncStorage.setItem(COMPLETED_KEY, '1')
+    else await AsyncStorage.removeItem(COMPLETED_KEY)
   } catch {
     // ignore
   }

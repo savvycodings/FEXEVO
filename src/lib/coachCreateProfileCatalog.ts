@@ -42,3 +42,14 @@ export function isCoachExperienceKey(key: unknown): key is CoachExperienceKey {
 export function isCoachCertificationKey(key: unknown): key is CoachCertificationKey {
   return typeof key === 'string' && (COACH_CERTIFICATION_KEYS as readonly string[]).includes(key)
 }
+
+/** Catalog keys use i18n; free-text “Other” certs are stored as the typed label. */
+export function certificationDisplayLabel(
+  value: string,
+  t: (key: string) => string,
+): string {
+  if (typeof value === 'string' && (COACH_CERTIFICATION_KEYS as readonly string[]).includes(value)) {
+    return t(certificationI18nKey(value as CoachCertificationKey))
+  }
+  return value
+}

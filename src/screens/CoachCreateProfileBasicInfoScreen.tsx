@@ -22,7 +22,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
 import { useSessionData } from '../context/SessionDataContext'
-import { GlowButton, TextButton, UI } from '../components/ui'
+import { GlowButton, UI } from '../components/ui'
 import { CoachCreateProfileProgress } from '../components/CoachCreateProfileProgress'
 import { CoachCreateProfileFieldFrame } from '../components/CoachCreateProfileFieldFrame'
 import { CountryPickerModal } from '../components/CountryPickerModal'
@@ -380,13 +380,6 @@ export function CoachCreateProfileBasicInfoScreen() {
           style={stylesThemed.continue}
           testID="coach-create-profile-continue"
         />
-        {/* TEMP: remove before ship — lets us walk the wizard without filling every step. */}
-        <TextButton
-          label={t('coachCreateProfile.skipDev')}
-          onPress={onContinue}
-          testID="coach-create-profile-skip"
-          style={stylesThemed.skip}
-        />
       </KeyboardAwareScrollView>
 
       <CountryPickerModal
@@ -558,10 +551,6 @@ function getStyles(theme: {
       lineHeight: 20,
     },
     continue: {
-      alignSelf: 'stretch',
-    },
-    skip: {
-      marginTop: 10,
       alignSelf: 'stretch',
     },
   })

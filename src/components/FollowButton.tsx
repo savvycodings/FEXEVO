@@ -63,10 +63,11 @@ export function FollowButton({
       const state = next ? await followTarget(targetType, targetId) : await unfollowTarget(targetType, targetId)
       setFollowing(state.following)
       onChange?.(state.following, state.followerCount)
-    } catch {
+    } catch (e) {
       setFollowing(!next)
       onChange?.(!next, null)
-      showAlert(t('follow.errorTitle'), t('follow.errorBody'))
+      const detail = e instanceof Error && e.message.trim() ? e.message.trim() : null
+      showAlert(t('follow.errorTitle'), detail || t('follow.errorBody'))
     } finally {
       pending.current = false
     }

@@ -1,5 +1,5 @@
 import { useContext, useState, useEffect, useCallback, useMemo } from 'react'
-import { StyleSheet, View, Text, Platform, useWindowDimensions } from 'react-native'
+import { StyleSheet, View, Text, Platform, useWindowDimensions, ActivityIndicator } from 'react-native'
 import {
   Technique,
   Profile,
@@ -43,6 +43,8 @@ import {
   CoachCreateProfileMediaScreen,
   CoachCreateProfileAvailabilityScreen,
   CoachCreateProfileReviewScreen,
+  CoachYouMediaScreen,
+  CoachPublicProfileScreen,
 } from './screens'
 import { AchievementDetailScreen } from './screens/AchievementDetailScreen'
 import { FriendRequestDetailScreen } from './screens/FriendRequestDetailScreen'
@@ -55,6 +57,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ThemeContext } from './context'
 import { vercel as defaultTheme } from './theme'
 import { authClient } from './lib/auth-client'
+import { isCoachCreateProfileCompleted } from './lib/coachCreateProfileDraft'
 import { DOMAIN } from '../constants'
 import { registerCorrectionNotificationDeepLink } from './lib/correctionImageNotifications'
 import { watchPendingMagicShots } from './lib/magicShotJob'
@@ -185,6 +188,50 @@ function AICoachTabStack({ techniqueResetKey }: { techniqueResetKey: number }) {
   )
 }
 
+/** Coach You hub: Get Started until create-profile is completed, then the Figma profile. */
+function YouCoachMain({
+  coachUserId,
+  coachName,
+  coachImageUri,
+}: {
+  coachUserId: string
+  coachName: string | null
+  coachImageUri: string | null
+}) {
+  const [completed, setCompleted] = useState<boolean | null>(null)
+
+  const refresh = useCallback(() => {
+    void isCoachCreateProfileCompleted().then(setCompleted)
+  }, [])
+
+  useFocusEffect(
+    useCallback(() => {
+      refresh()
+    }, [refresh]),
+  )
+
+  if (completed === null) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#030A17' }}>
+        <ActivityIndicator color="#00B8FF" />
+      </View>
+    )
+  }
+
+  if (!completed) {
+    return <CoachCreateProfileIntroScreen embeddedInYouTab />
+  }
+
+  return (
+    <CoachDetailView
+      coachId={coachUserId}
+      coachName={coachName}
+      coachImageUri={coachImageUri}
+      embeddedInYouTab
+    />
+  )
+}
+
 function YouTabStack({
   onProfileUpdated,
   onDone,
@@ -211,11 +258,10 @@ function YouTabStack({
       <YouStack.Screen name="YouMain">
         {() =>
           viewerIsCoach && coachUserId ? (
-            <CoachDetailView
-              coachId={coachUserId}
+            <YouCoachMain
+              coachUserId={coachUserId}
               coachName={profileName}
               coachImageUri={profileImageUri}
-              embeddedInYouTab
             />
           ) : (
             <Profile onProfileUpdated={onProfileUpdated} onDone={onDone} />
@@ -260,6 +306,16 @@ function YouTabStack({
       <YouStack.Screen
         name="CoachCreateProfileReview"
         component={CoachCreateProfileReviewScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachYouMedia"
+        component={CoachYouMediaScreen}
+        layout={screenEntranceLayout}
+      />
+      <YouStack.Screen
+        name="CoachPublicProfile"
+        component={CoachPublicProfileScreen}
         layout={screenEntranceLayout}
       />
     </YouStack.Navigator>

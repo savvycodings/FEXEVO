@@ -19,7 +19,7 @@ import { Video, ResizeMode } from 'expo-av'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
-import { GlowButton, TextButton, UI } from '../components/ui'
+import { GlowButton, UI } from '../components/ui'
 import { CoachCreateProfileProgress } from '../components/CoachCreateProfileProgress'
 import { getThumbnailAsync } from '../lib/videoThumbnails'
 import {
@@ -319,13 +319,6 @@ export function CoachCreateProfileMediaScreen() {
           style={styles.continue}
           testID="coach-create-profile-media-continue"
         />
-        {/* TEMP: remove before ship */}
-        <TextButton
-          label={t('coachCreateProfile.skipDev')}
-          onPress={onContinue}
-          testID="coach-create-profile-media-skip"
-          style={styles.skip}
-        />
       </ScrollView>
 
       <Modal
@@ -568,10 +561,6 @@ function getStyles(theme: {
       textAlign: 'center',
     },
     continue: {
-      alignSelf: 'stretch',
-    },
-    skip: {
-      marginTop: 10,
       alignSelf: 'stretch',
     },
     previewRoot: {
