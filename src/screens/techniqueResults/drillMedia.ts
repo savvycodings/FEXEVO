@@ -207,141 +207,6 @@ const FOREHAND_VOLLEY_STEPS: DrillStepMedia[] = [
   },
 ]
 
-const BOTE_PRONTO_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First bote pronto progression.',
-    task: 'Play the ball early off the bounce and recover.',
-    focus: ['Take the ball early.', 'Stay balanced through contact.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('bote-pronto', '01-primary.mp4'),
-  },
-  {
-    title: 'Secondary progression',
-    summary: 'Second bote pronto progression.',
-    task: 'Repeat the early-bounce pattern from the second progression.',
-    focus: ['Same early contact.', 'Keep the finish compact.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('bote-pronto', '02-secondary.mp4'),
-  },
-]
-
-const GLOBO_DERECHA_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First forehand lob, left side of the court.',
-    task: 'Lift a forehand lob from the left side.',
-    focus: ['Left side of the court.', 'Send the ball up and deep.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('globo-derecha', '01-primary.mp4'),
-  },
-  {
-    title: 'Final lob',
-    summary: 'Finished forehand lob from the left side of the court.',
-    task: 'Play the full forehand lob and hold the finish.',
-    focus: ['Left side of the court.', 'Complete the lob finish.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('globo-derecha', '04-final.mp4'),
-  },
-]
-
-const GLOBO_PARED_DERECHA_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First forehand lob off the wall, left side of the court.',
-    task: 'Use the wall and lift a forehand lob from the left side.',
-    focus: ['Left side of the court.', 'Play the ball off the wall into the lob.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('globo-pared-derecha', '01-primary.mp4'),
-  },
-]
-
-const GLOBO_REVES_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First backhand lob with no wall, left side of the court.',
-    task: 'Lift a backhand lob from the left side without using the wall.',
-    focus: ['Left side of the court.', 'No wall — lift the ball on the backhand.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('globo-reves', '01-primary.mp4'),
-  },
-]
-
-const CHIQUITA_PARED_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First chiquita played off the wall.',
-    task: 'Play a short chiquita using the wall.',
-    focus: ['Use the wall.', 'Keep the ball short.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('chiquita-pared', '01-primary.mp4'),
-  },
-]
-
-const DOBLE_PARED_REVES_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First backhand double-wall turn.',
-    task: 'Turn the ball through the double wall on the backhand side.',
-    focus: ['Backhand side.', 'Play both walls.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('doble-pared-reves', '01-primary.mp4'),
-  },
-  {
-    title: 'Final double wall',
-    summary: 'Finished backhand double-wall turn.',
-    task: 'Complete the backhand double-wall turn.',
-    focus: ['Backhand side.', 'Finish through both walls.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('doble-pared-reves', '04-final.mp4'),
-  },
-]
-
-const GLOBO_PARED_REVES_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First backhand lob off the wall, right side of the court.',
-    task: 'Lift a backhand lob off the wall from the right side.',
-    focus: ['Right side of the court.', 'Play the ball off the wall into the lob.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('globo-pared-reves', '01-primary.mp4'),
-  },
-]
-
-const LATERAL_FONDO_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Primary progression',
-    summary: 'First side-wall to back-wall ball on the right side.',
-    task: 'Play the ball from the side wall into the back wall on the right.',
-    focus: ['Right side of the court.', 'Side wall into the back wall.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('lateral-fondo-derecha', '01-primary.mp4'),
-  },
-]
-
-const SAQUE_STEPS: DrillStepMedia[] = [
-  {
-    title: 'Final serve, left side',
-    summary: 'Finished serve from the left side of the court.',
-    task: 'Serve from the left side and hold the finish.',
-    focus: ['Left side of the court.', 'Complete the serve finish.'],
-    practice: PRACTICE,
-    minutes: MINUTES,
-    videoUri: drillsMediaUrl('saques', '04-final.mp4'),
-  },
-]
-
 const BACKHAND_VOLLEY_STEPS: DrillStepMedia[] = [
   {
     title: 'Hands together, hip turn',
@@ -395,69 +260,6 @@ const DRILLS: Record<string, DrillMediaPack> = {
     shotLabel: 'Backhand volley',
     subtitle: 'Train hip transfer on the sliced backhand volley.',
     steps: BACKHAND_VOLLEY_STEPS,
-  },
-  'bote-pronto': {
-    id: 'bote-pronto',
-    name: 'Bote Pronto',
-    shotLabel: 'Bote pronto',
-    subtitle: 'Early-bounce progressions. Tertiary and final clips are not in yet.',
-    steps: BOTE_PRONTO_STEPS,
-  },
-  saques: {
-    id: 'saques',
-    name: 'Saques',
-    shotLabel: 'Saque',
-    subtitle: 'Serve finish from the left side. Primary, secondary, and tertiary clips are not in yet.',
-    steps: SAQUE_STEPS,
-  },
-  'globo-derecha': {
-    id: 'globo-derecha',
-    name: 'Globo de derecha',
-    shotLabel: 'Forehand lob',
-    subtitle: 'Forehand lob from the left side. Secondary and tertiary clips are not in yet.',
-    steps: GLOBO_DERECHA_STEPS,
-  },
-  'globo-pared-derecha': {
-    id: 'globo-pared-derecha',
-    name: 'Globo de pared derecha',
-    shotLabel: 'Forehand lob off the wall',
-    subtitle: 'Forehand lob off the wall, left side. Only the primary clip is in.',
-    steps: GLOBO_PARED_DERECHA_STEPS,
-  },
-  'globo-reves': {
-    id: 'globo-reves',
-    name: 'Globo de revés',
-    shotLabel: 'Backhand lob',
-    subtitle: 'Backhand lob with no wall, left side. Only the primary clip is in.',
-    steps: GLOBO_REVES_STEPS,
-  },
-  'chiquita-pared': {
-    id: 'chiquita-pared',
-    name: 'Chiquita con pared',
-    shotLabel: 'Chiquita off the wall',
-    subtitle: 'Chiquita off the wall. Only the primary clip is in.',
-    steps: CHIQUITA_PARED_STEPS,
-  },
-  'doble-pared-reves': {
-    id: 'doble-pared-reves',
-    name: 'Giro de doble pared lado revés',
-    shotLabel: 'Backhand double wall',
-    subtitle: 'Backhand double-wall turn. Secondary and tertiary clips are not in yet.',
-    steps: DOBLE_PARED_REVES_STEPS,
-  },
-  'globo-pared-reves': {
-    id: 'globo-pared-reves',
-    name: 'Globo de pared revés',
-    shotLabel: 'Backhand lob off the wall',
-    subtitle: 'Backhand lob off the wall, right side. Only the primary clip is in.',
-    steps: GLOBO_PARED_REVES_STEPS,
-  },
-  'lateral-fondo-derecha': {
-    id: 'lateral-fondo-derecha',
-    name: 'Lado derecho, lateral fondo',
-    shotLabel: 'Right side, side to back wall',
-    subtitle: 'Side wall into the back wall on the right. Only the primary clip is in.',
-    steps: LATERAL_FONDO_STEPS,
   },
   'recovery-balance': {
     id: 'recovery-balance',
@@ -515,15 +317,6 @@ export const SUGGESTED_DRILL_IDS = [
   'topspin-smash',
   'forehand-volley',
   'backhand-volley',
-  'bote-pronto',
-  'saques',
-  'globo-derecha',
-  'globo-pared-derecha',
-  'globo-reves',
-  'chiquita-pared',
-  'doble-pared-reves',
-  'globo-pared-reves',
-  'lateral-fondo-derecha',
   'recovery-balance',
 ] as const
 
@@ -586,23 +379,6 @@ export function mediaPacksForShot(
   } else if (isOverheadFamily && isBandeja) {
     // Bandeja shots can still use recovery after the overhead pattern.
     pushUnique(out, DRILLS['recovery-balance'])
-  }
-
-  if (/bote pronto|early bounce/.test(text)) pushUnique(out, DRILLS['bote-pronto'])
-  if (/\b(serve|saque)s?\b/.test(text)) pushUnique(out, DRILLS['saques'])
-  if (/chiquita/.test(text) && /pared|wall/.test(text)) pushUnique(out, DRILLS['chiquita-pared'])
-  if (/doble/.test(text) && /pared|wall/.test(text) && /rev/.test(text)) {
-    pushUnique(out, DRILLS['doble-pared-reves'])
-  }
-  if (/lateral/.test(text) && /fondo|back/.test(text)) pushUnique(out, DRILLS['lateral-fondo-derecha'])
-  if (/globo/.test(text) && /pared|wall/.test(text) && /rev/.test(text)) {
-    pushUnique(out, DRILLS['globo-pared-reves'])
-  } else if (/globo/.test(text) && /pared|wall/.test(text) && /derecha|forehand/.test(text)) {
-    pushUnique(out, DRILLS['globo-pared-derecha'])
-  } else if (/backhand lob/.test(text) || (/globo/.test(text) && /rev/.test(text))) {
-    pushUnique(out, DRILLS['globo-reves'])
-  } else if (/forehand lob/.test(text) || (/globo/.test(text) && /derecha|forehand/.test(text))) {
-    pushUnique(out, DRILLS['globo-derecha'])
   }
 
   if (isVolley && isForehand) pushUnique(out, DRILLS['forehand-volley'])
