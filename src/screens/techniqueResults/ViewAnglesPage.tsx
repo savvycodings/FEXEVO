@@ -3,7 +3,6 @@ import { Image, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent
 import { useTranslation } from 'react-i18next'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { ThemeContext } from '../../context'
 import { useSessionData } from '../../context/SessionDataContext'
 import { TechniqueAnalysisVideoPanel } from '../../components/TechniqueAnalysisVideoPanel'
@@ -227,8 +226,20 @@ export function ViewAnglesPage({
 
   useEffect(() => {
     setThumbs({})
-    if (!videoUri || !phases.length) return
+    if (!videoUri) return
     let cancelled = false
+    // Always probe the clip for cover sizing, even before pose/phases arrive.
+    getThumbnailAsync(videoUri, { time: 0, quality: 0.5 })
+      .then(({ width: w, height: h }) => {
+        if (cancelled || !(w > 0 && h > 0)) return
+        setClipSize((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }))
+      })
+      .catch(() => {})
+    if (!phases.length) {
+      return () => {
+        cancelled = true
+      }
+    }
     for (const p of phases) {
       getThumbnailAsync(videoUri, { time: Math.round((p.at / frameRate) * 1000), quality: 0.6 })
         .then(({ uri, width: w, height: h }) => {
@@ -361,7 +372,7 @@ export function ViewAnglesPage({
 
         <View style={[styles.stageHousing, { width: housingW }]}>
           <View testID="viewAnglesStage" style={[styles.stage, { width: videoW, height: videoH || videoW }]}>
-            {videoW > 0 && poseFrames.length ? (
+            {videoW > 0 && videoUri ? (
               <View style={{ position: 'absolute', left: offsetX, top: offsetY, width: panelW, height: panelH }}>
                 <TechniqueAnalysisVideoPanel
                   {...panelProps}
@@ -383,7 +394,7 @@ export function ViewAnglesPage({
               hitSlop={8}
               style={[styles.fullscreenBtn, railOnRight ? { left: 8 } : { right: 8 }]}
             >
-              <MaterialCommunityIcons name="arrow-expand-all" size={16} color={UI.text} />
+              <Ionicons name="scan-outline" size={16} color={UI.text} />
             </Pressable>
           </View>
 
@@ -664,6 +675,7 @@ const styles = StyleSheet.create({
   fullscreenBtn: {
     position: 'absolute',
     top: 8,
+    zIndex: 2,
     width: 30,
     height: 30,
     borderRadius: 15,

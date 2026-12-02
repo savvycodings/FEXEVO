@@ -163,6 +163,28 @@ export type MainStackParamList = {
   /** Country page from Friends › Ranking › Country: stats, top players, clubs, about. */
   CountryRanking: { code: string; name?: string };
   CoachDetail: { coachId: CoachId | string; coachName?: string; coachImageUri?: string | null };
+  /** Student-facing coach star ratings / reviews list (opened from coach profile stars). */
+  CoachReviews: {
+    coachId: string;
+    coachName?: string;
+    coachImageUri?: string | null;
+    averageRating?: number | null;
+    reviewCount?: number;
+  };
+  /** Write / update a star review for a coach (opened from Reviews → Write a Review). */
+  CoachWriteReview: {
+    coachId: string;
+    coachName?: string;
+    coachImageUri?: string | null;
+  };
+  /** Success confirmation after submitting a coach profile review. */
+  CoachReviewSubmitted: {
+    coachId: string;
+    coachName?: string;
+    coachImageUri?: string | null;
+    clubLabel?: string | null;
+    trainedAt?: string | null;
+  };
   /** Student ↔ coach private chat (opened from the coach page's Message badge). */
   CoachStudentChat: CoachStudentChatParams;
   AdminHub: undefined;

@@ -311,7 +311,10 @@ function SelectRow({
       style={rowStyles.tile}
     >
       <View style={rowStyles.row}>
-        <Image source={icon} style={rowStyles.icon} resizeMode="contain" />
+        {/* Fixed slot so the title/subtitle column does not shift when the glyph scales up. */}
+        <View style={rowStyles.iconSlot}>
+          <Image source={icon} style={rowStyles.icon} resizeMode="contain" />
+        </View>
         <View style={rowStyles.textCol}>
           <Text
             allowFontScaling={false}
@@ -358,7 +361,14 @@ const rowStyles = StyleSheet.create({
     paddingHorizontal: 15,
     paddingVertical: 12,
   },
-  icon: { width: 26, height: 26 },
+  iconSlot: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  icon: { width: 34, height: 34 },
   textCol: { flex: 1, gap: 2 },
   title: { color: '#FFFFFF', fontSize: 15, lineHeight: 19 },
   subtitle: { color: '#86A7D2', fontSize: 12, lineHeight: 16 },

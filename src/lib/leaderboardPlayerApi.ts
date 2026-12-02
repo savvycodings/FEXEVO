@@ -24,6 +24,10 @@ export type PublicPlayerProfile = {
     headline: string
     /** Coach specialty keys; empty unless the user is a coach. Missing on older servers. */
     coachSpecialties?: string[]
+    /** Create-profile experience key (`12_plus`, …). Missing until migration 0054. */
+    coachExperienceKey?: string | null
+    coachCertifications?: string[]
+    coachAvailableOnline?: boolean
   }
   totalXp: number
 }

@@ -12,6 +12,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
 import { UI } from './ui'
+import { CoachReviewStarsRow } from './CoachReviewStars'
 import { DEFAULT_PROFILE_PICTURE } from '../lib/defaultProfilePicture'
 import { TEST_IDS } from '../lib/testIds'
 
@@ -155,17 +156,18 @@ export function CoachPublicProfileContent({
               </Text>
             </View>
           ) : null}
-          <View style={styles.ratingRow}>
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Ionicons
-                key={`star-${i}`}
-                name={averageRating != null && i < Math.round(averageRating) ? 'star' : 'star-outline'}
-                size={14}
-                color="#F5A623"
-              />
-            ))}
+          <Pressable
+            style={styles.ratingRow}
+            onPress={() => onSeeAllReviews?.()}
+            disabled={!onSeeAllReviews}
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel={t('coachProfile.reviewsPageTitle')}
+            testID="coach-profile-open-reviews"
+          >
+            <CoachReviewStarsRow rating={averageRating ?? 0} size={14} gap={3} />
             <Text style={styles.ratingText}>{ratingLabel}</Text>
-          </View>
+          </Pressable>
         </View>
       </View>
 
@@ -342,16 +344,7 @@ export function CoachPublicProfileContent({
               <Text style={[styles.reviewScore, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
                 {averageRating.toFixed(1)}
               </Text>
-              <View style={styles.ratingRowCompact}>
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <Ionicons
-                    key={`rs-${i}`}
-                    name={i < Math.round(averageRating) ? 'star' : 'star-outline'}
-                    size={12}
-                    color="#F5A623"
-                  />
-                ))}
-              </View>
+              <CoachReviewStarsRow rating={averageRating} size={12} gap={2} />
             </View>
 
             <View style={styles.reviewDivider} />
@@ -376,16 +369,7 @@ export function CoachPublicProfileContent({
                       </Text>
                       <Text style={styles.reviewWhen}>{latestReview.whenLabel}</Text>
                     </View>
-                    <View style={styles.ratingRowCompact}>
-                      {Array.from({ length: 5 }).map((_, i) => (
-                        <Ionicons
-                          key={`rr-${i}`}
-                          name={i < latestReview.stars ? 'star' : 'star-outline'}
-                          size={11}
-                          color="#F5A623"
-                        />
-                      ))}
-                    </View>
+                    <CoachReviewStarsRow rating={latestReview.stars} size={11} gap={2} />
                   </View>
                 </View>
                 <Text style={styles.reviewBody}>{latestReview.body}</Text>
@@ -450,7 +434,15 @@ function getStyles(theme: {
       fontFamily: theme.regularFont ?? 'System',
       fontSize: 14,
     },
-    ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 4 },
+    ratingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 3,
+      marginTop: 4,
+      paddingVertical: 6,
+      minHeight: 32,
+    },
     ratingRowCompact: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4 },
     ratingText: {
       marginLeft: 6,

@@ -3,6 +3,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { LinearGradient } from 'expo-linear-gradient'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { ResizeMode, Video } from 'expo-av'
 import { ThemeContext } from '../../context'
 import { CoachTabOrb } from '../../components/CoachCharacterAvatar'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
@@ -18,8 +19,10 @@ type Props = {
   shotLabel: string | null
   errors: string[]
   analysisId?: string | null
-  /** Thumbnail at contact, when available. */
+  /** Still of this shot (home card / Cloudinary), when available. */
   thumbUri?: string | null
+  /** Uploaded video — shown paused in the thumb box when `thumbUri` is missing. */
+  videoUri?: string | null
   /** Pose frames — fill missing /joints angles the same way Smart 3D does. */
   poseFrames?: PoseFrameRow[]
   impactFrame?: number | null
@@ -35,7 +38,6 @@ const ICON_CHEVRON = require('../../../assets/aicoach/analysis/action-plan/icon-
 const ICON_PLAY = require('../../../assets/aicoach/analysis/action-plan/icon-play.svg')
 const ICON_ARROW = require('../../../assets/aicoach/analysis/action-plan/icon-arrow.svg')
 const ICON_BULB = require('../../../assets/aicoach/analysis/action-plan/icon-coaching-bulb.png')
-const POSE_FALLBACK = require('../../../assets/aicoach/analysis/action-plan/pose-thumb.png')
 
 const TITLE_KEY: Record<MistakeId, string> = {
   elbow: 'analysis.mistakeElbow',
@@ -99,6 +101,7 @@ export function ActionPlanPage({
   errors,
   analysisId = null,
   thumbUri = null,
+  videoUri = null,
   poseFrames,
   impactFrame = null,
   onOpenFix,
@@ -220,11 +223,18 @@ export function ActionPlanPage({
 
             <View style={styles.priorityMetrics}>
               <View style={styles.priorityThumb}>
-                <Image
-                  source={thumbUri ? { uri: thumbUri } : POSE_FALLBACK}
-                  style={styles.thumbImg}
-                  resizeMode="cover"
-                />
+                {thumbUri ? (
+                  <Image source={{ uri: thumbUri }} style={styles.thumbImg} resizeMode="cover" />
+                ) : videoUri ? (
+                  <Video
+                    source={{ uri: videoUri }}
+                    style={styles.thumbImg}
+                    resizeMode={ResizeMode.COVER}
+                    useNativeControls={false}
+                    isLooping={false}
+                    shouldPlay={false}
+                  />
+                ) : null}
                 <View style={styles.thumbPlay}>
                   <Ionicons name="play" size={22} color="#FFFFFF" style={{ marginLeft: 2 }} />
                 </View>

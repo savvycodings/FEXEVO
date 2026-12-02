@@ -1280,6 +1280,8 @@ export function ActivitiesVideoAnalysis({
               shotLabel={session.shotLabel ?? shotTitle}
               errors={aiSections?.technicalErrors ?? []}
               analysisId={session.analysisId}
+              thumbUri={session.thumbnailUrl}
+              videoUri={session.videoPath ? videoUri(session.videoPath) : null}
               poseFrames={poseFrames}
               impactFrame={
                 typeof aiSnapshot?.biomechanicsSummary?.timing?.impact_frame === 'number'

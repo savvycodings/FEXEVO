@@ -14,7 +14,11 @@ export function getMainStackNavigation(
   let current: NavigationProp<ParamListBase> | undefined = navigation as NavigationProp<ParamListBase>
   for (let depth = 0; depth < 8 && current; depth++) {
     const names = current.getState()?.routeNames ?? []
-    if (names.includes('CoachAddPeople')) {
+    if (
+      names.includes('CoachAddPeople') ||
+      names.includes('CoachDetail') ||
+      names.includes('CoachReviews')
+    ) {
       return current as NativeStackNavigationProp<MainStackParamList>
     }
     current = current.getParent()

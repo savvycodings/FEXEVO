@@ -28,6 +28,12 @@ import { LocalSvgAsset } from "../components/LocalSvgAsset";
 import { CARD_GLOW, UI } from "../components/ui";
 import { useTranslation } from "react-i18next";
 import { getCoachDetail, resolveCoachDetail } from "../lib/coach-detail-data";
+import { getMainStackNavigation } from "../lib/mainStackNavigation";
+import {
+  fetchCoachProfileReviews,
+  formatReviewWhen,
+} from "../lib/coachProfileReviewsApi";
+import type { PublicReviewPreview } from "../components/CoachPublicProfileContent";
 import {
   fetchPlayerOverallScore,
   fetchPublicPlayerProfile,
@@ -75,12 +81,15 @@ import {
   type CoachProfileEditValues,
 } from "../components/CoachProfileEditSheet";
 import { CoachPublicProfileContent } from "../components/CoachPublicProfileContent";
+import {
+  CoachReviewStarsRow,
+  formatCoachRatingLabel,
+} from "../components/CoachReviewStars";
 import { formatCount } from "../lib/formatCount";
 import { showAlert } from "../lib/showAlert";
 
 const SHARE_ICON_SVG = require("../../assets/coachs/shareicon.svg");
 const ICON_LOCATION = require("../../assets/coachs/create-profile/icon-location.png");
-const ICON_STAR = require("../../assets/coachs/create-profile/icon-star-hollow.png");
 const ICON_ABOUT = require("../../assets/coachs/create-profile/icon-review-basic.png");
 const ICON_EXPERIENCE = require("../../assets/coachs/create-profile/icon-experience.png");
 const ICON_SPECIALTIES = require("../../assets/coachs/create-profile/icon-specialties.png");
@@ -127,6 +136,7 @@ type LiveCoachProfile = {
   areaLocation?: string | null;
   imageUri?: string | null;
   score?: number | null;
+  coachExperienceKey?: string | null;
 };
 const ACCENT = "#00B8FF";
 
@@ -165,7 +175,7 @@ export function CoachDetailView({
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const { theme } = useContext(ThemeContext);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { profileImageUri, invalidate } = useSessionData();
   const { data: session } = authClient.useSession();
   const myUserId = typeof session?.user?.id === "string" ? session.user.id : null;
@@ -194,6 +204,9 @@ export function CoachDetailView({
   const [createDraft, setCreateDraft] = useState<CoachCreateProfileDraft | null>(null);
   const [followingCount, setFollowingCount] = useState(0);
   const [editSection, setEditSection] = useState<CoachProfileEditSection | null>(null);
+  const [reviewCount, setReviewCount] = useState(0);
+  const [averageRating, setAverageRating] = useState<number | null>(null);
+  const [latestReview, setLatestReview] = useState<PublicReviewPreview | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -211,6 +224,7 @@ export function CoachDetailView({
           areaLocation: profile.profile.areaLocation,
           imageUri: resolveUploadUrl(profile.user.image),
           score: overall,
+          coachExperienceKey: profile.profile.coachExperienceKey ?? null,
         });
       } else {
         setLive({ score: overall });
@@ -248,10 +262,38 @@ export function CoachDetailView({
       void fetchPublicPlayerProfile(coachId).then((profile) => {
         if (!cancelled && profile) setSpecialties(sortSpecialties(profile.profile.coachSpecialties));
       });
-      if (embeddedInYouTab) {
+      void fetchCoachProfileReviews(coachId)
+        .then((reviews) => {
+          if (cancelled) return;
+          setReviewCount(reviews.reviewCount);
+          setAverageRating(reviews.reviewCount > 0 ? reviews.averageRating : null);
+          const first = reviews.reviews[0];
+          setLatestReview(
+            first
+              ? {
+                  authorName: first.authorName,
+                  authorImageUri: first.authorImageUri,
+                  whenLabel: formatReviewWhen(first.createdAt, i18n.language),
+                  body: first.body,
+                  stars: first.stars,
+                }
+              : null
+          );
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setReviewCount(0);
+          setAverageRating(null);
+          setLatestReview(null);
+        });
+      // Create-profile still lives in AsyncStorage until publish hits the API —
+      // load it for You-tab and for the coach viewing their own public page.
+      if (embeddedInYouTab || isOwnCoachProfile) {
         void loadCoachCreateProfileDraft().then((draft) => {
           if (!cancelled) setCreateDraft(draft);
         });
+      }
+      if (embeddedInYouTab) {
         void fetchMyFollows().then((mine) => {
           if (!cancelled) setFollowingCount(mine.coaches.length + mine.countries.length);
         });
@@ -259,8 +301,10 @@ export function CoachDetailView({
       return () => {
         cancelled = true;
       };
-    }, [coachId, embeddedInYouTab])
+    }, [coachId, embeddedInYouTab, isOwnCoachProfile, i18n.language])
   );
+
+  const useDraftOverlay = embeddedInYouTab || isOwnCoachProfile;
 
   const draftName = createDraft?.basic?.fullName?.trim() || "";
   const draftLocation = createDraft?.basic?.areaLocation?.trim() || "";
@@ -276,7 +320,7 @@ export function CoachDetailView({
   const draftAvailableOnline = createDraft?.basic?.availableOnline ?? true;
 
   const displayName =
-    (embeddedInYouTab && draftName) ||
+    (useDraftOverlay && draftName) ||
     live?.name?.trim() ||
     coach?.displayName ||
     coachName?.trim() ||
@@ -289,25 +333,27 @@ export function CoachDetailView({
       ? coach?.headline ?? ""
       : "";
   const displayLocationRaw =
-    (embeddedInYouTab && draftLocation) ||
+    (useDraftOverlay && draftLocation) ||
     live?.areaLocation?.trim() ||
     (isSampleCoach ? coach?.locationDisplay ?? "" : "");
   const displayLocation =
     displayLocationRaw ||
     (embeddedInYouTab ? t("coachProfile.demoLocation") : "");
   const displayImage =
-    (embeddedInYouTab && draftAvatar) ||
+    (useDraftOverlay && draftAvatar) ||
     coachImageUri ||
     live?.imageUri ||
-    (embeddedInYouTab ? profileImageUri : null) ||
+    (useDraftOverlay ? profileImageUri : null) ||
     null;
   const displayScore = live?.score ?? null;
   const yearsExpShort =
     draftExperienceKey != null
       ? experienceShortLabel(draftExperienceKey)
-      : embeddedInYouTab
-        ? "12+"
-        : experienceShortLabel(null);
+      : live?.coachExperienceKey
+        ? experienceShortLabel(live.coachExperienceKey)
+        : embeddedInYouTab
+          ? "12+"
+          : experienceShortLabel(null);
   const followerCount = followState?.followerCount ?? 0;
   const coachFollowingCount = followState?.followingCount;
   const aboutBody =
@@ -375,15 +421,21 @@ export function CoachDetailView({
   }, [createDraft?.media?.photos, createDraft?.media?.videos, galleryItems]);
 
   const onOpenMessage = useCallback(() => {
-    navigation.navigate("CoachStudentChat", {
+    const params = {
       peerUserId: coachId,
       peerName: displayName,
       peerLocation: displayLocation,
       actualScore: displayScore ?? 0,
       lastScore: 0,
       peerImageUri: displayImage,
-      peerRole: "coach",
-    });
+      peerRole: "coach" as const,
+    };
+    const stack = getMainStackNavigation(navigation);
+    if (stack) {
+      stack.navigate("CoachStudentChat", params);
+      return;
+    }
+    navigation.navigate("CoachStudentChat", params);
   }, [navigation, coachId, displayName, displayLocation, displayScore, displayImage]);
 
   /** No in-app coaching request exists yet; send the coach a note through the share sheet. */
@@ -394,6 +446,22 @@ export function CoachDetailView({
       /* dismissed */
     }
   }, [t, displayName]);
+
+  const onOpenReviews = useCallback(() => {
+    const params = {
+      coachId,
+      coachName: displayName,
+      coachImageUri: displayImage,
+      averageRating,
+      reviewCount,
+    };
+    const stack = getMainStackNavigation(navigation);
+    if (stack) {
+      stack.navigate("CoachReviews", params);
+      return;
+    }
+    navigation.navigate("CoachReviews", params);
+  }, [navigation, coachId, displayName, displayImage, averageRating, reviewCount]);
 
   const onToggleFollow = useCallback(async () => {
     if (isOwnCoachProfile || followPending.current) return;
@@ -664,12 +732,26 @@ export function CoachDetailView({
                   </Text>
                 </View>
               ) : null}
-              <View style={styles.youRatingRow}>
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <Image key={`star-${i}`} source={ICON_STAR} style={styles.youStar} resizeMode="contain" />
-                ))}
-                <Text style={styles.youRatingText}>{t("coachCreateProfile.reviewRatingEmpty")}</Text>
-              </View>
+              <TouchableOpacity
+                style={styles.youRatingRow}
+                onPress={onOpenReviews}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={t("coachProfile.reviewsPageTitle")}
+              >
+                <CoachReviewStarsRow
+                  rating={reviewCount > 0 && averageRating != null ? averageRating : 0}
+                  size={14}
+                  gap={3}
+                />
+                <Text style={styles.youRatingText}>
+                  {formatCoachRatingLabel(
+                    averageRating,
+                    reviewCount,
+                    t("coachCreateProfile.reviewRatingEmpty")
+                  )}
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
 
@@ -822,28 +904,36 @@ export function CoachDetailView({
           roleLabel={t("coachCreateProfile.reviewRole")}
           location={displayLocation || null}
           imageUri={displayImage}
-          yearsExp="—"
+          yearsExp={yearsExpShort}
           followerCountLabel={formatCount(followerCount)}
           followingCountLabel={
             coachFollowingCount != null ? formatCount(coachFollowingCount) : "0"
           }
-          ratingLabel={t("coachCreateProfile.reviewRatingEmpty")}
+          ratingLabel={formatCoachRatingLabel(
+            averageRating,
+            reviewCount,
+            t("coachCreateProfile.reviewRatingEmpty")
+          )}
           about={
             profileSections.map((s) => s.body).filter(Boolean).join("\n\n") || aboutBody || null
           }
-          media={galleryItems.map((g) => ({
-            id: g.key,
-            uri: g.uri,
-            kind: "photo" as const,
+          media={mediaNavItems.map((m) => ({
+            id: m.id,
+            uri: m.thumbUri || m.uri,
+            kind: m.kind,
+            durationSec: m.durationSec,
+            localSource: undefined,
           }))}
-          reviewCount={0}
-          averageRating={null}
-          latestReview={null}
+          reviewCount={reviewCount}
+          averageRating={averageRating}
+          latestReview={latestReview}
+
           following={followState?.following ?? false}
           hideSocialActions={isOwnCoachProfile}
           onFollowPress={() => void onToggleFollow()}
-          onMessagePress={() => {}}
+          onMessagePress={onOpenMessage}
           onBookPress={() => void onAskToCoach()}
+          onSeeAllReviews={onOpenReviews}
           onOpenMedia={(item) => setViewerUri(item.uri)}
           contentWidth={publicContentWidth}
         />

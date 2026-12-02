@@ -84,7 +84,7 @@ import { TechniqueResults } from './techniqueResults/TechniqueResults'
 import { AnalysisOverview } from './techniqueResults/AnalysisOverview'
 import { Smart3DView } from './techniqueResults/Smart3DView'
 import { startHologram } from '../lib/hologramJob'
-import { proLibraryVideoUrl, resolveMediaUrl } from '../lib/mediaUrl'
+import { proLibraryVideoUrl, resolveMediaUrl, resolveTechniqueVideoUrl } from '../lib/mediaUrl'
 import {
   BiggestMistakesView,
   mistakeFocusOrder,
@@ -1747,7 +1747,9 @@ export function Technique() {
         setLocalVideoUri(data.localUri)
       }
       if (data.url) {
-        const absoluteUrl = data.url.startsWith('http') ? data.url : `${API_BASE}${data.url}`
+        const absoluteUrl =
+          resolveTechniqueVideoUrl(data.url) ??
+          (data.url.startsWith('http') ? data.url : `${API_BASE}${data.url}`)
         setUploadedVideoUrl(absoluteUrl)
       }
       setUploadedVideoId(data.id)
@@ -3438,6 +3440,8 @@ export function Technique() {
                   shotLabel={userShot?.shotLabel ?? proReferenceShot}
                   errors={technicalErrorsList}
                   analysisId={analysisId}
+                  thumbUri={step2CenterFrameUri}
+                  videoUri={localVideoUri ?? uploadedVideoUrl}
                   poseFrames={step3PoseFrames}
                   impactFrame={
                     typeof biomechanicsSummary?.timing?.impact_frame === 'number'

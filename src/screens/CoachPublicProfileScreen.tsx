@@ -15,7 +15,8 @@ import {
   isCoachExperienceKey,
   type CoachExperienceKey,
 } from '../lib/coachCreateProfileCatalog'
-import type { YouTabStackParamList } from '../navigation/types'
+import type { MainStackParamList, YouTabStackParamList } from '../navigation/types'
+import { getMainStackNavigation } from '../lib/mainStackNavigation'
 
 const DEMO_THUMB = require('../../assets/coachs/create-profile/avatar-setup.png')
 
@@ -119,22 +120,32 @@ export function CoachPublicProfileScreen() {
           yearsExp={yearsExp}
           followerCountLabel="3K"
           followingCountLabel="165"
-          ratingLabel={t('coachProfile.demoRating')}
+          ratingLabel={t('coachCreateProfile.reviewRatingEmpty')}
           about={about}
           media={media}
-          reviewCount={320}
-          averageRating={4.8}
-          latestReview={{
-            authorName: 'Javier R.',
-            authorImageUri: null,
-            whenLabel: t('coachProfile.demoReviewWhen'),
-            body: t('coachProfile.demoReviewBody'),
-            stars: 5,
-          }}
+          reviewCount={0}
+          averageRating={null}
+          latestReview={null}
           following={following}
           onFollowPress={onFollow}
           onMessagePress={() => {}}
           onBookPress={() => {}}
+          onSeeAllReviews={() => {
+            const params = {
+              coachId: 'demo',
+              coachName: name,
+              coachImageUri: imageUri,
+            }
+            const stack = getMainStackNavigation(navigation)
+            if (stack) {
+              stack.navigate('CoachReviews', params)
+              return
+            }
+            ;(navigation as unknown as NativeStackNavigationProp<MainStackParamList>).navigate(
+              'CoachReviews',
+              params,
+            )
+          }}
           contentWidth={contentWidth}
         />
       </ScrollView>

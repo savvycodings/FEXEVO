@@ -20,16 +20,21 @@ import * as ImagePicker from 'expo-image-picker'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
 import { SegmentedPills } from './progress/SegmentedPills'
+import {
+  CoachReviewStarsRow,
+  formatCoachRatingLabel,
+} from '../components/CoachReviewStars'
 import { DEFAULT_PROFILE_PICTURE } from '../lib/defaultProfilePicture'
 import { getThumbnailAsync } from '../lib/videoThumbnails'
 import {
   loadCoachCreateProfileDraft,
   saveCoachCreateProfileDraft,
 } from '../lib/coachCreateProfileDraft'
+import { fetchCoachProfileReviews } from '../lib/coachProfileReviewsApi'
+import { authClient } from '../lib/auth-client'
 import type { YouTabStackParamList } from '../navigation/types'
 
 const ICON_LOCATION = require('../../assets/coachs/create-profile/icon-location.png')
-const ICON_STAR = require('../../assets/coachs/create-profile/icon-star-hollow.png')
 const ICON_UPLOAD = require('../../assets/coachs/create-profile/icon-upload.png')
 
 const PRO_PILL_COLORS = ['#00BBFF', '#003CFF', '#0022FF'] as const
@@ -88,10 +93,15 @@ export function CoachYouMediaScreen() {
   const location = route.params?.location?.trim() || t('coachProfile.demoLocation')
   const imageUri = route.params?.imageUri ?? null
 
+  const { data: session } = authClient.useSession()
+  const myUserId = typeof session?.user?.id === 'string' ? session.user.id : null
+
   const [items, setItems] = useState<MediaCell[]>(() => cellsFromRoute(route.params?.items))
   const [tab, setTab] = useState<MediaTab>('all')
   const [preview, setPreview] = useState<MediaCell | null>(null)
   const [picking, setPicking] = useState(false)
+  const [averageRating, setAverageRating] = useState<number | null>(null)
+  const [reviewCount, setReviewCount] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -127,6 +137,25 @@ export function CoachYouMediaScreen() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (!myUserId) return
+    let cancelled = false
+    void fetchCoachProfileReviews(myUserId)
+      .then((reviews) => {
+        if (cancelled) return
+        setReviewCount(reviews.reviewCount)
+        setAverageRating(reviews.reviewCount > 0 ? reviews.averageRating : null)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setReviewCount(0)
+        setAverageRating(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [myUserId])
 
   const persist = useCallback(async (next: MediaCell[]) => {
     await saveCoachCreateProfileDraft({
@@ -324,10 +353,18 @@ export function CoachYouMediaScreen() {
               </Text>
             </View>
             <View style={styles.ratingRow}>
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Image key={`s-${i}`} source={ICON_STAR} style={styles.star} resizeMode="contain" />
-              ))}
-              <Text style={styles.ratingText}>{t('coachCreateProfile.reviewRatingEmpty')}</Text>
+              <CoachReviewStarsRow
+                rating={reviewCount > 0 && averageRating != null ? averageRating : 0}
+                size={14}
+                gap={3}
+              />
+              <Text style={styles.ratingText}>
+                {formatCoachRatingLabel(
+                  averageRating,
+                  reviewCount,
+                  t('coachCreateProfile.reviewRatingEmpty')
+                )}
+              </Text>
             </View>
           </View>
         </View>

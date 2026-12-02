@@ -11,6 +11,7 @@ import {
   Animated,
   Modal,
   Keyboard,
+  useWindowDimensions,
 } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -37,12 +38,18 @@ import {
   saveCoachCreateProfileDraft,
 } from '../lib/coachCreateProfileDraft'
 import { useCoachCreateProfileLeaveGuard } from '../hooks/useCoachCreateProfileLeaveGuard'
+import {
+  DEFAULT_PROFILE_PICTURE,
+  hasProfileImage,
+} from '../lib/defaultProfilePicture'
 import type { YouTabStackParamList } from '../navigation/types'
 
 const ICON_USER = require('../../assets/coachs/create-profile/icon-user.png')
 const ICON_LOCATION = require('../../assets/coachs/create-profile/icon-location.png')
-/** Figma avatar control (ring + camera). Placeholder until the user uploads. */
-const AVATAR_UPLOAD = require('../../assets/coachs/create-profile/avatar-upload.png')
+const ICON_CAMERA = require('../../assets/coachsignup/camra.png')
+/** CSS 102.5° → LinearGradient endpoints. */
+const CAMERA_GRAD_START = { x: 0.01, y: 0.39 }
+const CAMERA_GRAD_END = { x: 0.99, y: 0.61 }
 
 type Nav = NativeStackNavigationProp<YouTabStackParamList, 'CoachCreateProfileBasicInfo'>
 
@@ -52,11 +59,29 @@ const TOGGLE_ON = {
   start: UI.gradientStart,
   end: UI.gradientEnd,
 }
-/** Match intro avatar scale (~210); asset is 235×220. */
-const AVATAR_FRAME_W = 210
-const AVATAR_FRAME_H = Math.round((210 * 220) / 235)
-const AVATAR_PHOTO_SIZE = 176
-const CAMERA_SIZE = 46
+/** Ring diameter; scales lightly with phone width. */
+const AVATAR_PHOTO_BASE = 188
+const AVATAR_RING_BORDER = 5
+const CAMERA_SIZE_BASE = 48
+/** Bottom-right on the ring; y-down coords so +sin is downward. */
+const CAMERA_ANGLE_RAD = (45 * Math.PI) / 180
+
+/**
+ * Place the camera so the ring stroke runs through the button center.
+ * All sizes scale together so the alignment holds across phone widths.
+ */
+function avatarCameraOffset(
+  frameW: number,
+  frameH: number,
+  photoSize: number,
+  cameraSize: number,
+  border: number,
+) {
+  const r = photoSize / 2 - border / 2
+  const cx = frameW / 2 + r * Math.cos(CAMERA_ANGLE_RAD)
+  const cy = frameH / 2 + r * Math.sin(CAMERA_ANGLE_RAD)
+  return { left: cx - cameraSize / 2, top: cy - cameraSize / 2 }
+}
 
 function OnlineToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   const thumb = useRef(new Animated.Value(value ? 1 : 0)).current
@@ -104,12 +129,13 @@ export function CoachCreateProfileBasicInfoScreen() {
   const insets = useSafeAreaInsets()
   const { theme } = useContext(ThemeContext)
   const { t } = useTranslation()
-  const { profileName, profileAreaLocation } = useSessionData()
+  const { profileName, profileAreaLocation, profileImageUri } = useSessionData()
 
   const sessionArea = useMemo(
     () => splitAreaLocation(profileAreaLocation),
     [profileAreaLocation],
   )
+  const sessionAvatarUri = hasProfileImage(profileImageUri) ? profileImageUri!.trim() : null
 
   const [fullName, setFullName] = useState(profileName?.trim() ?? '')
   const [locationCountry, setLocationCountry] = useState<Country | null>(
@@ -121,7 +147,7 @@ export function CoachCreateProfileBasicInfoScreen() {
   const [cityModalOpen, setCityModalOpen] = useState(false)
   const [cityKeyboardH, setCityKeyboardH] = useState(0)
   const [availableOnline, setAvailableOnline] = useState(true)
-  /** Local pick only — session avatar does not count until they upload in this flow. */
+  /** Local pick / draft URI; falls back to the account profile photo when empty. */
   const [avatarUri, setAvatarUri] = useState<string | null>(null)
   const [hydrated, setHydrated] = useState(false)
   const cityInputRef = useRef<TextInput>(null)
@@ -167,16 +193,19 @@ export function CoachCreateProfileBasicInfoScreen() {
     [locationCity, locationCountry],
   )
 
+  /** Local pick, else the account photo already on the profile. */
+  const resolvedAvatarUri = avatarUri ?? sessionAvatarUri
+
   const saveDraft = useCallback(async () => {
     await saveCoachCreateProfileDraft({
       basic: {
         fullName: fullName.trim(),
         areaLocation,
         availableOnline,
-        avatarUri,
+        avatarUri: resolvedAvatarUri,
       },
     })
-  }, [areaLocation, avatarUri, availableOnline, fullName])
+  }, [areaLocation, availableOnline, fullName, resolvedAvatarUri])
 
   const sessionName = profileName?.trim() ?? ''
   const sessionJoined =
@@ -250,12 +279,27 @@ export function CoachCreateProfileBasicInfoScreen() {
     void saveDraft().then(() => navigation.navigate('CoachCreateProfileAbout'))
   }, [navigation, saveDraft])
 
-  const stylesThemed = useMemo(() => getStyles(theme), [theme])
+  const { width: winW } = useWindowDimensions()
+  /** Scale from a ~390pt phone so the ring/button stay aligned on larger/smaller screens. */
+  const avatarScale = Math.min(1.12, Math.max(0.88, winW / 390))
+  const avatarLayout = useMemo(() => {
+    // Frame matches the ring (not the old tall asset box) so vertical gaps stay tight.
+    const photoSize = Math.round(AVATAR_PHOTO_BASE * avatarScale)
+    const frameW = photoSize
+    const frameH = photoSize
+    const cameraSize = Math.round(CAMERA_SIZE_BASE * avatarScale)
+    const border = Math.max(4, Math.round(AVATAR_RING_BORDER * avatarScale))
+    const cameraPos = avatarCameraOffset(frameW, frameH, photoSize, cameraSize, border)
+    return { frameW, frameH, photoSize, cameraSize, border, cameraPos }
+  }, [avatarScale])
+
+  const stylesThemed = useMemo(() => getStyles(theme, avatarLayout), [theme, avatarLayout])
+  // City is only collected in a post-country modal (not a field on this page), so it is not required to continue.
   const canContinue =
-    !!avatarUri &&
-    fullName.trim().length > 0 &&
-    locationCountry != null &&
-    locationCity.trim().length > 0
+    !!resolvedAvatarUri && fullName.trim().length > 0 && locationCountry != null
+  const avatarSource = resolvedAvatarUri
+    ? { uri: resolvedAvatarUri }
+    : DEFAULT_PROFILE_PICTURE
 
   const locationLabel = areaLocation || t('coachCreateProfile.location')
 
@@ -296,26 +340,20 @@ export function CoachCreateProfileBasicInfoScreen() {
           accessibilityRole="button"
           accessibilityLabel={t('coachCreateProfile.uploadPhoto')}
         >
-          {avatarUri ? (
-            <>
-              <View style={stylesThemed.avatarRing}>
-                <Image source={{ uri: avatarUri }} style={stylesThemed.avatarImage} />
-              </View>
-              <View style={stylesThemed.cameraBtn} pointerEvents="none">
-                <LinearGradient
-                  colors={['#00BBFF', '#003CFF', '#0022FF']}
-                  locations={[0.0907, 0.7715, 0.9093]}
-                  start={UI.gradientStart}
-                  end={UI.gradientEnd}
-                  style={stylesThemed.cameraFill}
-                >
-                  <Ionicons name="camera" size={18} color="#FFFFFF" />
-                </LinearGradient>
-              </View>
-            </>
-          ) : (
-            <Image source={AVATAR_UPLOAD} style={stylesThemed.avatarAsset} resizeMode="contain" />
-          )}
+          <View style={stylesThemed.avatarRing}>
+            <Image source={avatarSource} style={stylesThemed.avatarImage} />
+          </View>
+          <View style={stylesThemed.cameraBtn} pointerEvents="none">
+            <LinearGradient
+              colors={['#00BBFF', '#003CFF', '#0022FF']}
+              locations={[0.0907, 0.7715, 0.9093]}
+              start={CAMERA_GRAD_START}
+              end={CAMERA_GRAD_END}
+              style={stylesThemed.cameraFill}
+            >
+              <Image source={ICON_CAMERA} style={stylesThemed.cameraIcon} resizeMode="contain" />
+            </LinearGradient>
+          </View>
         </Pressable>
 
         <View style={stylesThemed.fields}>
@@ -356,7 +394,7 @@ export function CoachCreateProfileBasicInfoScreen() {
                 >
                   {locationLabel}
                 </Text>
-                <Ionicons name="chevron-down" size={18} color="#86A7D2" />
+                <Ionicons name="chevron-down" size={18} color="#006FFF" />
               </View>
             </CoachCreateProfileFieldFrame>
           </Pressable>
@@ -458,12 +496,22 @@ export function CoachCreateProfileBasicInfoScreen() {
   )
 }
 
-function getStyles(theme: {
-  backgroundColor?: string
-  mediumFont?: string
-  regularFont?: string
-  semiBoldFont?: string
-}) {
+function getStyles(
+  theme: {
+    backgroundColor?: string
+    mediumFont?: string
+    regularFont?: string
+    semiBoldFont?: string
+  },
+  avatar: {
+    frameW: number
+    frameH: number
+    photoSize: number
+    cameraSize: number
+    border: number
+    cameraPos: { left: number; top: number }
+  },
+) {
   return StyleSheet.create({
     root: {
       flex: 1,
@@ -488,29 +536,27 @@ function getStyles(theme: {
       marginBottom: 14,
     },
     progress: {
-      marginBottom: 36,
+      marginBottom: 24,
     },
     avatarWrap: {
-      width: AVATAR_FRAME_W,
-      height: AVATAR_FRAME_H,
-      marginTop: 8,
-      marginBottom: 32,
+      width: avatar.frameW,
+      height: avatar.frameH,
+      marginTop: 0,
+      marginBottom: 24,
       alignItems: 'center',
       justifyContent: 'center',
-    },
-    avatarAsset: {
-      width: AVATAR_FRAME_W,
-      height: AVATAR_FRAME_H,
+      // Camera badge sits on the ring edge and may overhang the box.
+      overflow: 'visible',
     },
     avatarRing: {
-      width: AVATAR_PHOTO_SIZE,
-      height: AVATAR_PHOTO_SIZE,
-      borderRadius: AVATAR_PHOTO_SIZE / 2,
-      borderWidth: 5,
-      borderColor: '#00B8FF',
+      width: avatar.photoSize,
+      height: avatar.photoSize,
+      borderRadius: avatar.photoSize / 2,
+      borderWidth: avatar.border,
+      borderColor: '#006FFF',
       overflow: 'hidden',
       backgroundColor: '#061428',
-      boxShadow: '0px 0px 18px 0px #00B8FF66',
+      boxShadow: '0px 0px 18px 0px #006FFF66',
     },
     avatarImage: {
       width: '100%',
@@ -518,19 +564,24 @@ function getStyles(theme: {
     },
     cameraBtn: {
       position: 'absolute',
-      right: 6,
-      bottom: 4,
-      width: CAMERA_SIZE,
-      height: CAMERA_SIZE,
-      borderRadius: CAMERA_SIZE / 2,
+      left: avatar.cameraPos.left,
+      top: avatar.cameraPos.top,
+      width: avatar.cameraSize,
+      height: avatar.cameraSize,
+      borderRadius: avatar.cameraSize / 2,
       overflow: Platform.OS === 'android' ? 'hidden' : 'visible',
-      boxShadow: '0px 0px 12px 0px #00B8FFAA',
+      boxShadow: '0px 0px 15px 0px #0015D4',
     },
     cameraFill: {
       flex: 1,
-      borderRadius: CAMERA_SIZE / 2,
+      borderRadius: avatar.cameraSize / 2,
       alignItems: 'center',
       justifyContent: 'center',
+      boxShadow: 'inset 0px 0px 16px 0px #35C7FF',
+    },
+    cameraIcon: {
+      width: Math.round(avatar.cameraSize * 0.48),
+      height: Math.round(avatar.cameraSize * 0.48),
     },
     fields: {
       alignSelf: 'stretch',

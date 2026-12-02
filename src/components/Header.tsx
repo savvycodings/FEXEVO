@@ -51,6 +51,11 @@ type HeaderProps = {
   onBackPress?: () => void
   /** No shadow/elevation — use when header floats over full-bleed imagery */
   flatOverlay?: boolean
+  /**
+   * Optional override for padding under the header row (above the bottom hairline).
+   * Omit on other screens — default stays `8 + HEADER_BELOW_CONTENT_GAP`.
+   */
+  contentPaddingBottom?: number
 }
 
 export function Header({
@@ -67,11 +72,12 @@ export function Header({
   onSearchPress,
   onBackPress,
   flatOverlay = false,
+  contentPaddingBottom,
 }: HeaderProps) {
   const insets = useSafeAreaInsets()
   const { theme } = useContext(ThemeContext)
   const { handlePresentModalPress } = useContext(AppContext)
-  const styles = getStyles(theme, insets, flatOverlay)
+  const styles = getStyles(theme, insets, flatOverlay, contentPaddingBottom)
 
   const leftSearch = headerLeftMode === 'search' && onSearchPress
   const bgBottom = theme.backgroundColor ?? '#030A17'
@@ -194,7 +200,8 @@ export function Header({
 function getStyles(
   theme: any,
   insets: { top: number; left: number; right: number },
-  flatOverlay: boolean
+  flatOverlay: boolean,
+  contentPaddingBottom?: number
 ) {
   const horizontalPadding = Math.max(HORIZONTAL_PADDING, insets.left, insets.right)
   return StyleSheet.create({
@@ -222,7 +229,7 @@ function getStyles(
       minHeight: HEADER_HEIGHT,
       /** Single modest gap under status bar (avoid +8 + PAGE_TOP_EXTRA — too tall on device builds). */
       paddingTop: insets.top + PAGE_TOP_EXTRA_PADDING,
-      paddingBottom: 8 + HEADER_BELOW_CONTENT_GAP,
+      paddingBottom: contentPaddingBottom ?? 8 + HEADER_BELOW_CONTENT_GAP,
       paddingLeft: horizontalPadding,
       paddingRight: horizontalPadding,
       backgroundColor: 'transparent',

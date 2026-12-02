@@ -3,4 +3,10 @@
   <color name="iconBackground">#ffffff</color>
   <color name="colorPrimary">#023c69</color>
   <color name="colorPrimaryDark">#ffffff</color>
+  <!-- expo-image-picker crop UI: white controls on the dark crop canvas -->
+  <color name="expoCropToolbarColor">#00000000</color>
+  <color name="expoCropToolbarIconColor">#FFFFFF</color>
+  <color name="expoCropToolbarActionTextColor">#FFFFFF</color>
+  <color name="expoCropBackButtonIconColor">#FFFFFF</color>
+  <color name="expoCropBackgroundColor">#000000</color>
 </resources>

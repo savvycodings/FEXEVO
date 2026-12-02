@@ -23,6 +23,9 @@ import {
   ProScreen,
   CoachAddPeopleScreen,
   CoachStudentChatScreen,
+  CoachReviewsScreen,
+  CoachWriteReviewScreen,
+  CoachReviewSubmittedScreen,
   StudentProfileScreen,
   StudentShotCategoryScreen,
   StudentShotSelectScreen,
@@ -776,6 +779,9 @@ function AuthenticatedStack() {
       <Stack.Screen name="LeaderboardPlayer" component={MainStackLeaderboardPlayerScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="CountryRanking" component={CountryRankingScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="CoachDetail" component={CoachDetailScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="CoachReviews" component={CoachReviewsScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="CoachWriteReview" component={CoachWriteReviewScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="CoachReviewSubmitted" component={CoachReviewSubmittedScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="CoachStudentChat" component={CoachStudentChatScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="AdminHub" layout={screenEntranceLayout}>
         {({ navigation }) => (

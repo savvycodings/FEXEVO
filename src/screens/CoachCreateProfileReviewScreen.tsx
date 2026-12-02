@@ -7,6 +7,7 @@ import {
   Image,
   ScrollView,
   Platform,
+  Alert,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useNavigation, StackActions } from '@react-navigation/native'
@@ -18,16 +19,22 @@ import { ThemeContext } from '../context'
 import { GlowButton, UI } from '../components/ui'
 import { CoachCreateProfileProgress } from '../components/CoachCreateProfileProgress'
 import {
+  CoachReviewStarsRow,
+  formatCoachRatingLabel,
+} from '../components/CoachReviewStars'
+import {
   loadCoachCreateProfileDraft,
   setCoachCreateProfileCompleted,
   type CoachCreateProfileDraft,
 } from '../lib/coachCreateProfileDraft'
+import { publishCoachCreateProfile } from '../lib/publishCoachCreateProfile'
 import { useCoachCreateProfileLeaveGuard } from '../hooks/useCoachCreateProfileLeaveGuard'
 import { DEFAULT_PROFILE_PICTURE } from '../lib/defaultProfilePicture'
+import { useSessionData } from '../context/SessionDataContext'
+import { authClient } from '../lib/auth-client'
 import type { YouTabStackParamList } from '../navigation/types'
 
 const ICON_LOCATION = require('../../assets/coachs/create-profile/icon-location.png')
-const ICON_STAR = require('../../assets/coachs/create-profile/icon-star-hollow.png')
 const ICON_CHECK = require('../../assets/coachs/create-profile/icon-check-green.png')
 const ICON_BASIC = require('../../assets/coachs/create-profile/icon-review-basic.png')
 const ICON_ABOUT = require('../../assets/coachs/create-profile/icon-review-about.png')
@@ -63,10 +70,13 @@ export function CoachCreateProfileReviewScreen() {
   const insets = useSafeAreaInsets()
   const { theme } = useContext(ThemeContext)
   const { t } = useTranslation()
+  const { invalidate } = useSessionData()
+  const { data: session } = authClient.useSession()
   const styles = useMemo(() => getStyles(theme), [theme])
 
   const [draft, setDraft] = useState<CoachCreateProfileDraft | null>(null)
   const [hydrated, setHydrated] = useState(false)
+  const [publishing, setPublishing] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -147,12 +157,26 @@ export function CoachCreateProfileReviewScreen() {
   }, [allowNextNavigation, navigation])
 
   const onPublish = useCallback(() => {
+    if (publishing) return
     void (async () => {
-      // Keep the local draft so the You-tab Figma profile can render until BE persists.
-      await setCoachCreateProfileCompleted(true)
-      exitFlow()
+      setPublishing(true)
+      try {
+        await publishCoachCreateProfile({
+          coachUserId: typeof session?.user?.id === 'string' ? session.user.id : null,
+        })
+        await setCoachCreateProfileCompleted(true)
+        invalidate()
+        exitFlow()
+      } catch (e: any) {
+        Alert.alert(
+          t('coachCreateProfile.publishFailedTitle'),
+          e?.message || t('coachCreateProfile.publishFailedBody'),
+        )
+      } finally {
+        setPublishing(false)
+      }
     })()
-  }, [exitFlow])
+  }, [publishing, session?.user?.id, invalidate, exitFlow, t])
 
   return (
     <View style={styles.root}>
@@ -241,19 +265,12 @@ export function CoachCreateProfileReviewScreen() {
             ) : null}
 
             <View style={styles.ratingRow}>
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Image
-                  key={`star-${i}`}
-                  source={ICON_STAR}
-                  style={styles.star}
-                  resizeMode="contain"
-                />
-              ))}
+              <CoachReviewStarsRow rating={0} size={14} gap={3} />
               <Text
                 allowFontScaling={false}
                 style={[styles.ratingText, { fontFamily: theme.regularFont }]}
               >
-                {t('coachCreateProfile.reviewRatingEmpty')}
+                {formatCoachRatingLabel(null, 0, t('coachCreateProfile.reviewRatingEmpty'))}
               </Text>
             </View>
           </View>
@@ -276,8 +293,10 @@ export function CoachCreateProfileReviewScreen() {
         </View>
 
         <GlowButton
-          label={t('coachCreateProfile.publish')}
+          label={publishing ? t('coachCreateProfile.publishing') : t('coachCreateProfile.publish')}
           variant="accent"
+          loading={publishing}
+          disabled={publishing}
           onPress={onPublish}
           style={styles.publish}
           testID="coach-create-profile-publish"
