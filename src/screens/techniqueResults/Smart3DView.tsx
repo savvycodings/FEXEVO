@@ -1,9 +1,10 @@
-import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
   Image,
-  PanResponder,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,7 +17,7 @@ import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av'
 import { Image as FrameImage } from 'expo-image'
 import { captureRef } from 'react-native-view-shot'
 import { useFocusEffect } from '@react-navigation/native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
@@ -54,6 +55,8 @@ import { BodyPartIcon, BodyPartRail, BODY_RAIL_GAP, BODY_RAIL_W, type BodyPartId
 import { dominantSide } from './movementTimeline'
 import { orbitFraction, type OrbitPreset } from './orbitPresets'
 import { figureGender, Smart3DModels, type FigureView } from './Smart3DModels'
+import { useSmart3DViewport } from './smart3dViewport'
+import { Smart3DSample } from './Smart3DSample'
 import { idealMotionTrack, playerMotionTrack } from './smart3dMotion'
 import { idealBoneTrackFromFrames, playerBoneTrack, type StrokeWindow } from './smart3dBones'
 import {
@@ -471,6 +474,8 @@ export function Smart3DView({
   const insets = useSafeAreaInsets()
   const [uiLayer, setUiLayer] = useState<UiLayer>(initialLayer)
   const [mode, setMode] = useState<Mode>('3d')
+  const [comparePinching, setComparePinching] = useState(false)
+  const [sampleOpen, setSampleOpen] = useState(false)
   // Compare has no clip of its own; the stage keeps the player orbit loaded behind it.
   const layer: Layer = uiLayer === 'compare' ? 'player' : uiLayer
   const isCompare = uiLayer === 'compare'
@@ -647,16 +652,10 @@ export function Smart3DView({
     ]
   )
   /** Turn shared by the Compare and Overlay figures. */
-  const figureView = useRef<FigureView>({ target: 0, shown: 0 })
+  // Keep a common camera and clock across the two native arrangements.
+  const figureView = useMemo(() => ({ current: { target: 0, shown: 0 } as FigureView }), [analysisId])
   const [modelPreset, setModelPreset] = useState<OrbitPreset>('front')
-  // Compare and Overlay open square to the camera.
-  useEffect(() => {
-    const v = figureView.current
-    v.target = 0
-    v.shown = 0
-    v.kick?.()
-    setModelPreset('front')
-  }, [uiLayer])
+  useEffect(() => setModelPreset('front'), [analysisId])
   const pickModelPreset = (id: OrbitPreset) => {
     setModelPreset(id)
     const v = figureView.current
@@ -686,7 +685,6 @@ export function Smart3DView({
   const [framePass, setFramePass] = useState<number | null>(null)
   /** Where the finger is on the orbit, in frames. Fractional so a drag picks up where it left off. */
   const orbitIndexRef = useRef(0)
-  const grantIndex = useRef(0)
   const stageWRef = useRef(1)
   const stageHRef = useRef(1)
   const frameCountRef = useRef(2)
@@ -1187,22 +1185,30 @@ export function Smart3DView({
     }
   }
 
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4,
-      onPanResponderTerminationRequest: () => false,
-      onShouldBlockNativeResponder: () => true,
-      onPanResponderGrant: () => {
-        grantIndex.current = orbitIndexRef.current
-      },
-      onPanResponderMove: (_, g) => {
-        const last = frameCountRef.current - 1
-        const delta = (g.dx / Math.max(stageWRef.current, 1)) * last
-        showOrbitFrame(grantIndex.current + delta)
-      },
-    })
-  ).current
+  // Only the media and its joint markers are transformed. Android captures clipShotRef
+  // inside this layer, so every cached frame remains in the original stage coordinates.
+  const [mediaTransform] = useState(() => ({
+    translateX: new Animated.Value(0),
+    translateY: new Animated.Value(0),
+    scale: new Animated.Value(1),
+  }))
+  const { panHandlers, onLayout: onViewportLayout, reset: resetViewport } = useSmart3DViewport({
+    claimOnStart: true,
+    onOrbit: (deltaFraction) => {
+      if (reveal && !isCompare && layer !== 'overlay') {
+        showOrbitFrame(orbitIndexRef.current + deltaFraction * (frameCountRef.current - 1))
+      }
+    },
+    onZoomChange: ({ zoom, left, top }) => {
+      mediaTransform.translateX.setValue(stageWRef.current * ((zoom - 1) / 2 - left * zoom))
+      mediaTransform.translateY.setValue(stageHRef.current * ((zoom - 1) / 2 - top * zoom))
+      mediaTransform.scale.setValue(zoom)
+    },
+  })
+  useLayoutEffect(() => {
+    resetViewport()
+    setComparePinching(false)
+  }, [resetViewport, analysisId, remoteClip, uiLayer, mode, detail])
   const solo = layer === 'player' || layer === 'pro'
   const proFailed = hologram.proStatus === 'failed' || hologram.proStatus === 'unavailable'
   const playerFailed = hologram.ready && hologram.orbitStatus === 'failed' && !hologram.orbitVideo
@@ -1378,7 +1384,22 @@ export function Smart3DView({
             {t('analysis.view3d')}
           </Text>
         </Pressable>
+        {(Platform.OS === 'ios' || Platform.OS === 'android') && <Pressable accessibilityRole="button" testID="smart3d-open-sample"
+          onPress={() => setSampleOpen(true)} style={styles.sampleButton}>
+          <Text style={[styles.sampleButtonText, { fontFamily: theme.mediumFont }]}>
+            {t('analysis.smart3dSample', { defaultValue: 'Sample swing' })}
+          </Text>
+        </Pressable>}
       </View>
+      {sampleOpen && (
+        <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={() => setSampleOpen(false)}>
+          <SafeAreaProvider>
+            <SafeAreaView style={styles.sampleSafe}>
+              <Smart3DSample fontFamily={theme.mediumFont} onClose={() => setSampleOpen(false)} />
+            </SafeAreaView>
+          </SafeAreaProvider>
+        </Modal>
+      )}
       <ResultSectionPill tabs={modeTabs} value={mode} onChange={setMode} trackStyle={styles.modePill} />
       {mode === 'kinetic' ? (
         <View style={styles.kineticWrap}>
@@ -1395,6 +1416,7 @@ export function Smart3DView({
       {isCompare ? (
         <ScrollView
           style={styles.compareScroll}
+          scrollEnabled={!comparePinching}
           contentContainerStyle={[styles.compareContent, { paddingBottom: 16 + insets.bottom }]}
           showsVerticalScrollIndicator={false}
           testID="smart3d-compare"
@@ -1430,7 +1452,9 @@ export function Smart3DView({
               </View>
             ) : null}
             <Smart3DModels
+              key={analysisId ?? 'local'}
               arrangement="side"
+              onPinchActiveChange={setComparePinching}
               gender={gender}
               playerTrack={motion.player}
               idealTrack={motion.ideal}
@@ -1561,6 +1585,7 @@ export function Smart3DView({
       />
       {overlayModels ? (
         <Smart3DModels
+              key={analysisId ?? 'local'}
           arrangement="stack"
           gender={gender}
           playerTrack={motion.player}
@@ -1603,17 +1628,16 @@ export function Smart3DView({
           </View>
         </Smart3DModels>
       ) : (
-      <View
-        collapsable={false}
-        style={styles.stage}
-        onLayout={(e) => {
-          stageWRef.current = e.nativeEvent.layout.width
-          stageHRef.current = e.nativeEvent.layout.height
-          setStageSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
-        }}
-      >
-        {/* Clip oversized 9:16 AVPlayerLayer so it cannot float over the part buttons. */}
-        <View collapsable={false} style={styles.stageClip} pointerEvents="box-none">
+      <View collapsable={false} style={styles.stage}>
+        <Animated.View
+          collapsable={false}
+          pointerEvents="none"
+          style={[styles.stageClip, { transform: [
+            { translateX: mediaTransform.translateX },
+            { translateY: mediaTransform.translateY },
+            { scale: mediaTransform.scale },
+          ] }]}
+        >
           {pictureUri ? (
             // Its own view, so a capture of it holds the model and nothing drawn over it.
             <View ref={clipShotRef} collapsable={false} pointerEvents="none" style={styles.clipShot}>
@@ -1737,12 +1761,6 @@ export function Smart3DView({
               }}
             />
           ) : null}
-          {/* Frames still being saved: the model turns as far as they reach. */}
-          {shot && framePass != null ? (
-            <View pointerEvents="none" style={styles.framePass} testID="smart3d-frame-pass">
-              <View style={[styles.framePassFill, { width: `${Math.round(framePass * 100)}%` }]} />
-            </View>
-          ) : null}
           {/*
             Stock local figure while the orbit/still are not on screen.
             Real Android phones often fail the remote still (`<Image uri>`) or sit in
@@ -1758,7 +1776,7 @@ export function Smart3DView({
               testID="smart3d-stock-body"
             />
           ) : null}
-          {/* Player / Ideal Form with no orbit to show: the contact still, whole and unscaled. */}
+          {/* Player / Ideal Form with no orbit to show: fit the whole still before applying the user's zoom. */}
           {showStill && stillUri ? (
             <FrameImage
               source={{ uri: stillUri }}
@@ -1817,11 +1835,29 @@ export function Smart3DView({
               }
             />
           ) : null}
-          {/* Drag-to-orbit only on Player / Pro — Overlay is discrete View 1/2/3. */}
-          {reveal && pictureUri && layer !== 'overlay' ? (
+        </Animated.View>
+        <View
+          collapsable={false}
+          style={StyleSheet.absoluteFillObject}
+          pointerEvents="box-none"
+          onLayout={(event) => {
+            const { width, height } = event.nativeEvent.layout
+            stageWRef.current = width
+            stageHRef.current = height
+            setStageSize({ w: width, h: height })
+            onViewportLayout(event)
+          }}
+        >
+          {/* Frames still being saved: the model turns as far as they reach. */}
+          {shot && framePass != null ? (
+            <View pointerEvents="none" style={styles.framePass} testID="smart3d-frame-pass">
+              <View style={[styles.framePassFill, { width: `${Math.round(framePass * 100)}%` }]} />
+            </View>
+          ) : null}
+          {solo && ((reveal && pictureUri) || showStill) ? (
             <View
               style={styles.scrubLayer}
-              {...pan.panHandlers}
+              {...panHandlers}
               accessibilityRole="adjustable"
               accessibilityLabel={t('analysis.smart3dTitle')}
             />
@@ -1960,6 +1996,9 @@ function CompareFixRow({
 }
 
 const styles = StyleSheet.create({
+  sampleSafe: { flex: 1, backgroundColor: '#030A17' },
+  sampleButton: { minHeight: 44, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: '#0048FF', marginLeft: 8 },
+  sampleButtonText: { fontSize: 14, color: '#FFFFFF' },
   // Match space under the mode pills (`modePill` marginBottom: 16).
   screen: { flex: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
   titleRow: {

@@ -252,6 +252,8 @@ export function applyIkRetarget(
   const driven = new Set([
     'Spine',
     'Chest',
+    'Neck',
+    'Head',
     'LeftUpperLeg',
     'RightUpperLeg',
     'LeftLowerLeg',
@@ -410,6 +412,32 @@ export function applyIkRetarget(
         setBoneWorldAim(hand, bindH, restH, d.normalize(), 0.45)
         aimed++
       }
+    }
+  }
+
+  // Head / neck: aim toward the nose so the skull stays on the stick instead of
+  // lagging in bind while the chest turns through the swing.
+  const nose = pose.joints.get('NOSE')
+  const neck = bonesByName.get('Neck')
+  const head = bonesByName.get('Head')
+  if (nose && neck) {
+    boneInSpace(neck, spaceRoot, _rootPos)
+    const neckDir = nose.clone().sub(_rootPos)
+    const bindN = bind.get('Neck')
+    const restN = restDirs.get('Neck')
+    if (bindN && restN && neckDir.lengthSq() > 1e-10) {
+      setBoneWorldAim(neck, bindN, restN, neckDir.normalize(), 0.65)
+      aimed++
+    }
+  }
+  if (nose && head) {
+    boneInSpace(head, spaceRoot, _rootPos)
+    const headDir = nose.clone().sub(_rootPos)
+    const bindH = bind.get('Head')
+    const restH = restDirs.get('Head')
+    if (bindH && restH && headDir.lengthSq() > 1e-10) {
+      setBoneWorldAim(head, bindH, restH, headDir.normalize(), 0.55)
+      aimed++
     }
   }
 

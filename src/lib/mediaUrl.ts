@@ -8,8 +8,8 @@ function withNgrokSkip(url: string): string {
 }
 
 /**
- * Train / pro-library files live on the Railway volume. When the app API is tunneled via ngrok
- * to a laptop without that volume, fall back to the production host so Save & Track still plays.
+ * Train / pro-library / hologram files live on the Railway volume. When the app API is tunneled
+ * via ngrok to a laptop without that volume, fall back to the production host for those assets.
  */
 function mediaHost(): string {
   const explicit = (process.env.EXPO_PUBLIC_TRAIN_MEDIA_URL || process.env.EXPO_PUBLIC_MEDIA_BASE_URL || '')
@@ -19,6 +19,11 @@ function mediaHost(): string {
   const api = DOMAIN.replace(/\/+$/, '')
   if (/ngrok/i.test(api)) return 'https://bexevo-production.up.railway.app'
   return api
+}
+
+/** Student technique uploads are written on the API host (`/technique/upload` → disk there). */
+function techniqueVideoHost(): string {
+  return DOMAIN.replace(/\/+$/, '')
 }
 
 /**
@@ -44,21 +49,15 @@ export function resolveMediaUrl(path: string | null | undefined): string | null 
   const trimmed = path.trim()
   if (!trimmed) return null
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    // Saved analyses point at `/technique/video/:id`. Behind a laptop ngrok tunnel the MP4 is
-    // often missing on disk (pose JSON is in Neon), so rewrite those URLs onto the media host.
-    if (/ngrok/i.test(trimmed) && /\/technique\/video\//i.test(trimmed)) {
-      const pathOnly = trimmed.replace(/^https?:\/\/[^/?#]+/i, '').split('?')[0] || ''
-      if (pathOnly.startsWith('/technique/video/')) {
-        return withNgrokSkip(`${mediaHost()}${pathOnly}`)
-      }
-    }
+    // Keep student technique clips on whatever host the URL already names. Do not rewrite
+    // ngrok → Railway: uploads land on the API machine, so Railway 404s blank the player.
     return withNgrokSkip(trimmed)
   }
-  if (
-    trimmed.startsWith('/train/') ||
-    trimmed.startsWith('/pro-library/') ||
-    trimmed.startsWith('/technique/video/')
-  ) {
+  // Your-shot MP4s: always the API host (ngrok/laptop or production), where /technique/upload writes.
+  if (trimmed.startsWith('/technique/video/')) {
+    return withNgrokSkip(`${techniqueVideoHost()}${trimmed}`)
+  }
+  if (trimmed.startsWith('/train/') || trimmed.startsWith('/pro-library/')) {
     return withNgrokSkip(`${mediaHost()}${trimmed}`)
   }
   if (trimmed.startsWith('/')) return withNgrokSkip(`${DOMAIN.replace(/\/+$/, '')}${trimmed}`)
@@ -67,7 +66,7 @@ export function resolveMediaUrl(path: string | null | undefined): string | null 
 
 /**
  * Playback URL for a saved analysis / activities clip (`/technique/video/:id` or `/uploads/...`).
- * When the API is ngrok'd to a laptop, streams from Railway so account videos still play.
+ * Student clips stream from the API host; curated train/pro media still use the media host.
  */
 export function resolveTechniqueVideoUrl(path: string | null | undefined): string | null {
   return resolveMediaUrl(path)

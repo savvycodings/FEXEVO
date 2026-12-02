@@ -52,28 +52,53 @@ function okImg(p: LandmarkPoint | undefined): p is LandmarkPoint {
   return Boolean(p) && Number.isFinite(p!.x) && Number.isFinite(p!.y) && (p!.visibility ?? 1) >= 0.25
 }
 
-function gatherRaw(row: PoseFrameRow): { pts: Map<string, THREE.Vector3>; fromWorld: boolean } | null {
+function gatherImage(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
   const pts = new Map<string, THREE.Vector3>()
-  if (row.world && Object.keys(row.world).length >= 8) {
-    for (const name of JOINTS) {
-      const w = row.world[name]
-      if (!okWorld(w)) continue
-      const [x, y, z] = worldToChar(w)
-      pts.set(name, new THREE.Vector3(x, y, z))
-    }
-    if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
-      return { pts, fromWorld: true }
-    }
-  }
-  pts.clear()
   for (const name of JOINTS) {
     const p = row.landmarks[name]
     if (!okImg(p)) continue
+    // Image XY is the silhouette the student sees; mild MP z keeps elbows/knees from
+    // collapsing into a flat cardboard cutout without inventing a jumping-jack depth.
     pts.set(name, new THREE.Vector3(-(p.x - 0.5) * 1.4, -(p.y - 0.55) * 2.0, (p.z ?? 0) * 0.45))
   }
   if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
-    return { pts, fromWorld: false }
+    return pts
   }
+  return null
+}
+
+function gatherWorld(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
+  if (!row.world || Object.keys(row.world).length < 8) return null
+  const pts = new Map<string, THREE.Vector3>()
+  for (const name of JOINTS) {
+    const w = row.world[name]
+    if (!okWorld(w)) continue
+    const [x, y, z] = worldToChar(w)
+    pts.set(name, new THREE.Vector3(x, y, z))
+  }
+  if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
+    return pts
+  }
+  return null
+}
+
+function gatherRaw(
+  row: PoseFrameRow,
+  preferImage: boolean
+): { pts: Map<string, THREE.Vector3>; fromWorld: boolean } | null {
+  // Mesh retarget should follow the visible shot silhouette. Raw world landmarks on
+  // single-camera padel clips often map a forward swing into a coronal "jumping jack".
+  if (preferImage) {
+    const image = gatherImage(row)
+    if (image) return { pts: image, fromWorld: false }
+    const world = gatherWorld(row)
+    if (world) return { pts: world, fromWorld: true }
+    return null
+  }
+  const world = gatherWorld(row)
+  if (world) return { pts: world, fromWorld: true }
+  const image = gatherImage(row)
+  if (image) return { pts: image, fromWorld: false }
   return null
 }
 
@@ -86,6 +111,10 @@ export type AlignOpts = {
    * so the stick sits on the character instead of behind it.
    */
   mirrorXZ?: boolean
+  /**
+   * Prefer image landmarks for mesh IK (default true). World is fallback only.
+   */
+  preferImage?: boolean
 }
 
 const FOOT_JOINTS = [
@@ -105,8 +134,9 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
   const figureH = options.figureH ?? 1.8
   const calib = options.calib ?? null
   const mirrorXZ = options.mirrorXZ === true
+  const preferImage = options.preferImage !== false
 
-  const raw = gatherRaw(row)
+  const raw = gatherRaw(row, preferImage)
   if (!raw) return null
   const { pts, fromWorld } = raw
 
@@ -261,6 +291,32 @@ export function flipAlignedPoseY180(pose: AlignedPose): AlignedPose {
     joints.set(name, new THREE.Vector3(-v.x, v.y, -v.z))
   }
   return { ...pose, joints }
+}
+
+/**
+ * Blend two stick poses in rig space. Used so Play/scrub sample continuously between
+ * MediaPipe frames the way the Sample swing samples continuously along a baked clip.
+ */
+export function lerpAlignedPose(a: AlignedPose, b: AlignedPose, k: number): AlignedPose {
+  const t = Math.max(0, Math.min(1, k))
+  if (t <= 1e-6) return a
+  if (t >= 1 - 1e-6) return b
+  const joints = new Map<string, THREE.Vector3>()
+  const names = new Set<string>([...a.joints.keys(), ...b.joints.keys()])
+  for (const name of names) {
+    const pa = a.joints.get(name)
+    const pb = b.joints.get(name)
+    if (pa && pb) joints.set(name, pa.clone().lerp(pb, t))
+    else if (pa) joints.set(name, pa.clone())
+    else if (pb) joints.set(name, pb.clone())
+  }
+  return {
+    joints,
+    hipHeight: a.hipHeight + (b.hipHeight - a.hipHeight) * t,
+    standHipHeight: a.standHipHeight + (b.standHipHeight - a.standHipHeight) * t,
+    fromWorld: a.fromWorld && b.fromWorld,
+    scale: a.scale + (b.scale - a.scale) * t,
+  }
 }
 
 export const ALIGN_JOINT_NAMES = JOINTS

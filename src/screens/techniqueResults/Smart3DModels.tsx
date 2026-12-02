@@ -1,5 +1,5 @@
-import { Component, Suspense, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
-import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
+import { Component, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber/native'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -15,7 +15,7 @@ import {
   applyLandmarkPose,
   formatPoseMatchQa,
   indexSkeleton,
-  poseFrameAtSwingT,
+  poseFramePairAtSwingT,
   resetBones,
   sampleBoneTrack,
   updateSkinnedMeshes,
@@ -25,10 +25,19 @@ import {
 import { formatBiomechQa, measureBiomech } from './smart3dBiomechMetrics'
 import { applyIkRetarget } from './smart3dIk'
 import { Smart3DDebugStick } from './smart3dDebugStick'
-import { alignPoseFrame, flipAlignedPoseY180, type AlignedPose } from './smart3dPoseAlign'
+import {
+  alignPoseFrame,
+  flipAlignedPoseY180,
+  lerpAlignedPose,
+  type AlignedPose,
+} from './smart3dPoseAlign'
 import { measureRigCalibration, type RigCalibration } from './smart3dRigCalib'
 import { Smart3DRacket } from './smart3dRacket'
 import { warpPlayTime } from './smart3dWarp'
+import { useSmart3DViewport } from './smart3dViewport'
+import { Smart3DJointInspector, type Inspection, type JointStatus } from './Smart3DJointInspector'
+import { makeNativeJointProbe } from './smart3dJointVisibility'
+import { FIT, MAX_ZOOM, MIN_ZOOM, clampPitch, orbitCamera, type Smart3DCrop } from './smart3dCameraMath'
 
 // Fiber's bundled dev reconciler logs render timings with performance.clearMeasures,
 // which React Native's performance object does not have.
@@ -68,7 +77,15 @@ export function figureGender(profileGender: string | null | undefined): FigureGe
  * Base turn shared by both figures; `target` is set by drag / buttons, `shown` eases toward it.
  * The scene only draws on demand, so call `kick` after changing `target`.
  */
-export type FigureView = { target: number; shown: number; kick?: () => void }
+export type FigureView = {
+  target: number
+  shown: number
+  kick?: () => void
+  pitch?: number
+  crop?: Smart3DCrop
+  /** Native GLB time shared across the Compare and Overlay mounts. */
+  playT?: number
+}
 
 const BG = '#030A17'
 /** Both figures are scaled to this height so they line up when stacked. */
@@ -102,6 +119,8 @@ function Figure({
   strokeOverride = null,
   showDebugStick = false,
   showRacket = true,
+  inspectBone,
+  onJointStatus,
 }: {
   asset: number
   x: number
@@ -121,6 +140,8 @@ function Figure({
   strokeOverride?: Partial<StrokeWindow> | null
   showDebugStick?: boolean
   showRacket?: boolean
+  inspectBone?: string
+  onJointStatus: (status: JointStatus) => void
 }) {
   // Bundled module ids resolve through expo-asset in fiber's native loader polyfill.
   const gltf = useLoader(GLTFLoader, asset as unknown as string)
@@ -186,11 +207,25 @@ function Figure({
     }
     return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib }
   }, [gltf, ghost, silver])
+  const livePoseAvailable = useRef(false)
+  const marker = useRef<THREE.Group>(null)
+  const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
+  const previousStatus = useRef('')
+  const inspectionActive = !!inspectBone
+  const hasPose = !!(poseFrames?.length || boneTrack)
+  // Build the triangle index only while this figure is selected. Invalidate its pose
+  // cache when backend data changes even if playback remains paused at the same time.
+  const probe = useMemo(() => inspectionActive && hasPose ? makeNativeJointProbe(prepared.skinnedMeshes) : null,
+    [inspectionActive, hasPose, prepared, poseFrames, impactFrame, fps, strokeOverride, racketSide, boneTrack, track, mapTime])
+  useEffect(() => { previousStatus.current=''; view.current.kick?.() }, [inspectBone, probe, view])
   const group = useRef<THREE.Group>(null)
   const meshFlip = useRef<THREE.Group>(null)
   const loggedTrack = useRef(false)
   const qaBucket = useRef(-1)
   const stickPoseRef = useRef<AlignedPose | null>(null)
+  /** Previous bone locals — slerped toward each IK solve so Play feels continuous. */
+  const smoothPose = useRef<Map<string, { q: THREE.Quaternion; p: THREE.Vector3 }>>(new Map())
+  const lastSampleT = useRef(0)
   /** GLB bind faces −Z; Ry(π) turns the character to face the MP stick (+Z). */
   const MESH_YAW = Math.PI
 
@@ -203,25 +238,83 @@ function Figure({
   useEffect(() => {
     loggedTrack.current = false
     qaBucket.current = -1
+    smoothPose.current.clear()
+    lastSampleT.current = 0
     view.current.kick?.()
   }, [boneTrack, poseFrames, view])
 
-  useFrame(() => {
+  const softenBones = (delta: number, sampleT: number) => {
+    // Big scrub jumps snap; small Play steps ease like the sample mixer scrubbing a clip.
+    const jumped = Math.abs(sampleT - lastSampleT.current) > 0.07
+    lastSampleT.current = sampleT
+    const step = Math.min(Math.max(delta, 0), 1 / 20)
+    // Fast follow so elbows/knees stay on the stick through a decisive swing.
+    const alpha = jumped ? 1 : 1 - Math.exp(-step * 28)
+    for (const [name, bone] of prepared.bonesByName) {
+      let slot = smoothPose.current.get(name)
+      if (!slot) {
+        slot = { q: bone.quaternion.clone(), p: bone.position.clone() }
+        smoothPose.current.set(name, slot)
+      }
+      if (jumped) {
+        slot.q.copy(bone.quaternion)
+        slot.p.copy(bone.position)
+      } else {
+        slot.q.slerp(bone.quaternion, alpha)
+        slot.p.lerp(bone.position, alpha)
+      }
+      bone.quaternion.copy(slot.q)
+      bone.position.copy(slot.p)
+      bone.updateMatrix()
+    }
+  }
+
+  /**
+   * IK is solved with meshFlip at identity (bind / −Z). The stick lives in +Z
+   * meshFlip space, so we yaw the mesh afterward. Skinning MUST be refreshed
+   * after that yaw — otherwise boneMatrices stay in bind space while the mesh
+   * parent is Ry(π), and limbs tear off the skeleton (floating racket, legs
+   * behind the torso, T-pose arms).
+   */
+  const commitSkinnedPose = () => {
+    const g = group.current
+    const flip = meshFlip.current
+    if (!g) return
+    if (flip) flip.rotation.set(0, MESH_YAW, 0)
+    g.updateWorldMatrix(true, true)
+    updateSkinnedMeshes(prepared.skinnedMeshes)
+  }
+
+  useFrame((_, delta) => {
     const g = group.current
     const flip = meshFlip.current
     if (!g) return
     const t = mapTime ? mapTime(clock.current.t) : clock.current.t
     const sample = boneTrack ? sampleBoneTrack(boneTrack, t) : null
-    const row =
-      poseFrames?.length
-        ? poseFrameAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
-        : null
     const calib: RigCalibration = prepared.calib
     // Stick = +Z MP facing. GLB bind is −Z; Ry(π) after IK so both face the same way.
     // mirrorXZ registers the stick onto the yaw-flipped mesh hips (not the bind-side ghost).
-    const aligned = row
-      ? alignPoseFrame(row, { figureH: FIGURE_H, calib, mirrorXZ: true })
-      : null
+    // Blend neighboring MediaPipe frames so Ideal Form / Your Shot don't step pose-to-pose.
+    let aligned: AlignedPose | null = null
+    if (poseFrames?.length) {
+      const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
+      if (pair) {
+        const a = alignPoseFrame(pair.a, {
+          figureH: FIGURE_H,
+          calib,
+          mirrorXZ: true,
+          preferImage: true,
+        })
+        const b = alignPoseFrame(pair.b, {
+          figureH: FIGURE_H,
+          calib,
+          mirrorXZ: true,
+          preferImage: true,
+        })
+        if (a && b) aligned = lerpAlignedPose(a, b, pair.alpha)
+        else aligned = a ?? b
+      }
+    }
     const ikPose = aligned ? flipAlignedPoseY180(aligned) : null
     stickPoseRef.current = showDebugStick ? aligned : null
 
@@ -231,7 +324,45 @@ function Figure({
     if (flip) flip.rotation.set(0, 0, 0)
     g.updateWorldMatrix(true, true)
 
+    livePoseAvailable.current = false
     let aimed = 0
+    // Prefer calibrated hinge drive from the visible silhouette. That puts elbows /
+    // knees / hips on the shot instead of world-IK A-pose "jumping jacks".
+    // Full-body IK is only used when we have stick joints but no bone track.
+    if (boneTrack && sample) {
+      resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
+      aimed = applyLandmarkPose(prepared.bonesByName, prepared.restDirs, prepared.bind, sample)
+      livePoseAvailable.current = aimed > 0
+      softenBones(delta, t)
+      g.rotation.set(
+        sample.joints.spinePitch * 0.35,
+        view.current.shown + sample.root.yaw * 0.85,
+        sample.root.tilt * 0.55
+      )
+      g.position.set(x, -sample.root.drop * FIGURE_H, 0)
+      commitSkinnedPose()
+      if (__DEV__) {
+        const bucket = Math.round(t * 10)
+        if (qaBucket.current !== bucket) {
+          qaBucket.current = bucket
+          console.log(formatPoseMatchQa(sample, t), 'hinge')
+          if (aligned) {
+            // Stick is image-space; compare after commit so meshFlip matches.
+            const report = measureBiomech(
+              prepared.bonesByName,
+              aligned,
+              t,
+              aimed,
+              sample,
+              g
+            )
+            console.log(formatBiomechQa(report))
+          }
+        }
+      }
+      return
+    }
+
     if (aligned && ikPose) {
       aimed = applyIkRetarget(
         prepared.bonesByName,
@@ -242,15 +373,16 @@ function Figure({
         prepared.bindPos,
         g
       )
-      updateSkinnedMeshes(prepared.skinnedMeshes)
-      if (flip) flip.rotation.set(0, MESH_YAW, 0)
-      g.updateWorldMatrix(true, true)
+      livePoseAvailable.current = aimed > 0
+      softenBones(delta, t)
       // Pelvis already follows stick Y — do not also apply stick-crouch group drop.
+      g.rotation.set(0, view.current.shown, 0)
+      g.position.set(x, 0, 0)
+      commitSkinnedPose()
       if (__DEV__) {
         const bucket = Math.round(t * 10)
         if (qaBucket.current !== bucket) {
           qaBucket.current = bucket
-          // After meshFlip, bone world matches stick in group space.
           const report = measureBiomech(
             prepared.bonesByName,
             aligned,
@@ -260,29 +392,8 @@ function Figure({
             g
           )
           console.log(formatBiomechQa(report))
-          if (sample) console.log(formatPoseMatchQa(sample, t))
         }
       }
-      g.rotation.set(0, view.current.shown + (sample?.root.yaw ?? 0) * 0.5, 0)
-      g.position.set(x, 0, 0)
-      return
-    }
-
-    if (boneTrack && sample) {
-      resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
-      aimed = applyLandmarkPose(prepared.bonesByName, prepared.restDirs, prepared.bind, sample)
-      updateSkinnedMeshes(prepared.skinnedMeshes)
-      if (flip) flip.rotation.set(0, MESH_YAW, 0)
-      if (__DEV__ && !loggedTrack.current) {
-        loggedTrack.current = true
-        console.log(formatPoseMatchQa(sample, t), `hingeFallback bones=${aimed}`)
-      }
-      g.rotation.set(
-        sample.joints.spinePitch * 0.35,
-        view.current.shown + sample.root.yaw * 0.85,
-        sample.root.tilt * 0.55
-      )
-      g.position.set(x, -sample.root.drop * FIGURE_H, 0)
       return
     }
 
@@ -292,16 +403,47 @@ function Figure({
     }
     const pose = track ? sampleTrack(track, t) : REST_ROOT
     resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
-    updateSkinnedMeshes(prepared.skinnedMeshes)
-    if (flip) flip.rotation.set(0, MESH_YAW, 0)
     g.rotation.set(0, view.current.shown + pose.yaw, pose.tilt)
     g.position.set(x, -pose.drop * FIGURE_H, 0)
-  })
+    commitSkinnedPose()
+  }, -2)
+
+  useFrame(({camera,size}) => {
+    const indicator=marker.current
+    if (!indicator || !inspectBone) return
+    const bone=prepared.bonesByName.get(inspectBone)
+    let status: JointStatus='unavailable'
+    indicator.visible=false
+    if (probe && bone && group.current && livePoseAvailable.current) {
+      group.current.updateWorldMatrix(true,true)
+      camera.updateWorldMatrix(true,false)
+      bone.getWorldPosition(scratch.world)
+      camera.getWorldPosition(scratch.eye)
+      const projected=scratch.point.copy(scratch.world).project(camera)
+      if (Math.abs(projected.x)>1 || Math.abs(projected.y)>1 || Math.abs(projected.z)>1) status='outside'
+      else if (probe(inspectBone,scratch.world,scratch.eye,clock.current.t,scratch.surface)) {
+        // Anchor to the pivot's exact camera ray, just in front of its local skin.
+        // Depth testing still respects a different opaque figure or an external racket.
+        const depth=-scratch.point.copy(scratch.surface).applyMatrix4(camera.matrixWorldInverse).z
+        const radius=12 * depth / (Math.max(1,size.height) * camera.projectionMatrix.elements[5]!)
+        indicator.position.copy(scratch.surface).addScaledVector(scratch.point.subVectors(scratch.eye,scratch.surface).normalize(),.0008)
+        indicator.quaternion.copy(camera.quaternion)
+        indicator.scale.setScalar(radius)
+        indicator.visible=true
+        status='visible'
+      } else status='hidden'
+    }
+    if (previousStatus.current!==inspectBone+status) {
+      previousStatus.current=inspectBone+status
+      onJointStatus(status)
+    }
+  }, -1)
 
   const handBone =
     prepared.bonesByName.get(racketSide === 'LEFT' ? 'LeftHand' : 'RightHand') ?? null
 
   return (
+    <>
     <group ref={group}>
       <group ref={meshFlip} rotation={[0, MESH_YAW, 0]}>
         <primitive object={prepared.root} />
@@ -309,6 +451,17 @@ function Figure({
       {showRacket ? <Smart3DRacket handBone={handBone} silver={silver} /> : null}
       {showDebugStick ? <Smart3DDebugStick poseRef={stickPoseRef} /> : null}
     </group>
+    {inspectionActive ? <group ref={marker} visible={false}>
+      <mesh renderOrder={9}>
+        <circleGeometry args={[1,24]} />
+        <meshBasicMaterial color="#FFFFFF" depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh renderOrder={10}>
+        <circleGeometry args={[.66,24]} />
+        <meshBasicMaterial color={silver ? '#465BD3' : '#0048FF'} depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group> : null}
+    </>
   )
 }
 
@@ -361,22 +514,40 @@ function Driver({
       onPlayTime(c.t, c.playing)
     }
     if (c.playing || v.shown !== v.target) invalidate()
-  })
+  }, -3)
   return null
 }
 
-/** Pulls the camera back until the figures fit the canvas, whatever its shape. */
-function CameraRig({ span }: { span: number }) {
-  const { camera, size } = useThree()
-  useEffect(() => {
+type CameraWindow = { crop: Smart3DCrop; pitch: number; apply?: () => void }
+
+/** Fit the figures first, then display the selected window of that projection. */
+function CameraRig({ span, windowRef }: { span: number; windowRef: MutableRefObject<CameraWindow> }) {
+  const { camera, size, invalidate } = useThree()
+  const { width, height } = size
+  useLayoutEffect(() => {
+    if (width <= 0 || height <= 0) return
     const cam = camera as THREE.PerspectiveCamera
-    const aspect = size.width / Math.max(size.height, 1)
+    const aspect = width / height
     const half = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)
     const dist = Math.max((FIGURE_H * 1.2) / 2 / half, span / 2 / (half * aspect))
-    cam.position.set(0, FIGURE_H * 0.55, dist)
-    cam.lookAt(0, FIGURE_H * 0.5, 0)
-    cam.updateProjectionMatrix()
-  }, [camera, size, span])
+    cam.aspect = aspect
+
+    const cameraWindow = windowRef.current
+    const apply = () => {
+      const { zoom, left, top } = cameraWindow.crop
+      const orbit = orbitCamera(dist, cameraWindow.pitch, FIGURE_H)
+      cam.position.set(0, orbit.y, orbit.z)
+      cam.lookAt(0, orbit.targetY, 0)
+      if (zoom === 1 && left === 0 && top === 0) cam.clearViewOffset()
+      else cam.setViewOffset(width, height, left * width, top * height, width / zoom, height / zoom)
+      invalidate()
+    }
+    cameraWindow.apply = apply
+    apply()
+    return () => {
+      if (cameraWindow.apply === apply) cameraWindow.apply = undefined
+    }
+  }, [camera, width, height, span, invalidate, windowRef])
   return null
 }
 
@@ -403,6 +574,7 @@ type Props = {
   playerBoneTrack?: BoneTrack | null
   idealBoneTrack?: BoneTrack | null
   view: MutableRefObject<FigureView>
+  onPinchActiveChange?: (active: boolean) => void
   style?: StyleProp<ViewStyle>
   /** Grow to the parent's height instead of the canvas style's. */
   fill?: boolean
@@ -431,8 +603,8 @@ type Props = {
 }
 
 /**
- * Ideal Form and the player as GLB figures. Dragging sideways or the arrow buttons turn both
- * together; Play runs both through the swing to contact and the follow-through.
+ * Ideal Form and the player as GLB figures. Drag to turn both figures or pinch to inspect a
+ * point on either one. Play runs both through the swing to contact and the follow-through.
  */
 export function Smart3DModels({
   arrangement,
@@ -442,6 +614,7 @@ export function Smart3DModels({
   playerBoneTrack = null,
   idealBoneTrack = null,
   view,
+  onPinchActiveChange,
   style,
   fill = false,
   hideControls = false,
@@ -462,13 +635,16 @@ export function Smart3DModels({
 }: Props) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
-  const clock = useRef<Clock>({ t: 0, playing: false })
+  const clock = useRef<Clock>({ t: view.current.playT ?? 0, playing: false })
   const [playing, setPlaying] = useState(false)
-  const [playT, setPlayT] = useState(0)
+  const [playT, setPlayT] = useState(clock.current.t)
   const [ready, setReady] = useState(0)
-  const width = useRef(1)
+  const cameraWindow = useRef<CameraWindow>({ crop: view.current.crop ?? FIT, pitch: view.current.pitch ?? 0 })
+  const [inspection, setInspection] = useState<Inspection>(null)
+  const [jointStatus, setJointStatus] = useState<JointStatus>('visible')
+  const [moveMode, setMoveMode] = useState(false)
+  const [zoom, setZoom] = useState(cameraWindow.current.crop.zoom)
   const scrubW = useRef(1)
-  const grant = useRef(0)
   const onPlayTimeRef = useRef(onPlayTime)
   onPlayTimeRef.current = onPlayTime
   const models = MODELS[gender]
@@ -483,29 +659,41 @@ export function Smart3DModels({
     setPlayT(clock.current.t)
   }, [])
 
-  const pan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        // Capture so a sideways drag wins over the canvas and the Compare scroll view.
-        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          grant.current = view.current.target
-        },
-        onPanResponderMove: (_, g) => {
-          view.current.target = grant.current + (g.dx / Math.max(width.current, 1)) * Math.PI * 1.5
-          view.current.kick?.()
-        },
-      }),
-    [view]
-  )
+  const viewport = useSmart3DViewport({
+    claimOnStart: true,
+    initialCrop: cameraWindow.current.crop,
+    moveMode,
+    onInteractionActiveChange: onPinchActiveChange,
+    onElevation: (dy) => {
+      const pitch = clampPitch(cameraWindow.current.pitch + dy * Math.PI / 2)
+      view.current.pitch = cameraWindow.current.pitch = pitch
+      cameraWindow.current.apply?.()
+    },
+    onOrbit: (deltaFraction) => {
+      view.current.target += deltaFraction * Math.PI * 1.5
+      view.current.kick?.()
+    },
+    onZoomChange: (crop) => {
+      view.current.crop = cameraWindow.current.crop = crop
+      setZoom(crop.zoom)
+      cameraWindow.current.apply?.()
+    },
+  })
+
+  const resetCamera = () => {
+    viewport.reset()
+    view.current.pitch = cameraWindow.current.pitch = 0
+    view.current.target = view.current.shown = 0
+    setMoveMode(false)
+    cameraWindow.current.apply?.()
+    view.current.kick?.()
+  }
 
   const setPlayClock = (t: number, isPlaying = false) => {
     const c = clock.current
     c.t = Math.max(0, Math.min(1, t))
     c.playing = isPlaying
+    view.current.playT = c.t
     setPlaying(isPlaying)
     setPlayT(c.t)
     onPlayTimeRef.current?.(c.t, isPlaying)
@@ -554,13 +742,7 @@ export function Smart3DModels({
 
   return (
     <View style={[styles.wrap, fill && styles.grow]} testID={testID}>
-      <View
-        style={[styles.canvasBox, style, fill && styles.grow]}
-        onLayout={(e) => {
-          width.current = e.nativeEvent.layout.width
-        }}
-        {...pan.panHandlers}
-      >
+      <View style={[styles.canvasBox, style, fill && styles.grow]}>
         <SceneBoundary
           fallback={
             <View style={styles.center}>
@@ -582,14 +764,16 @@ export function Smart3DModels({
               view={view}
               onEnd={() => {
                 setPlaying(false)
+                view.current.playT = clock.current.t
                 setPlayT(clock.current.t)
               }}
               onPlayTime={(t, isPlaying) => {
+                view.current.playT = t
                 setPlayT(t)
                 onPlayTimeRef.current?.(t, isPlaying)
               }}
             />
-            <CameraRig span={span} />
+            <CameraRig span={span} windowRef={cameraWindow} />
             <ambientLight intensity={1.1} />
             <directionalLight position={[2, 4, 5]} intensity={2.2} />
             <directionalLight position={[-3, 2, -4]} intensity={1.2} color="#7AB8FF" />
@@ -604,6 +788,8 @@ export function Smart3DModels({
             <Suspense fallback={null}>
               <Figure
                 asset={models.ideal}
+                inspectBone={inspection?.role==='ideal' ? inspection.bone : undefined}
+                onJointStatus={setJointStatus}
                 x={side ? -SIDE_X : 0}
                 ghost={false}
                 silver
@@ -622,6 +808,8 @@ export function Smart3DModels({
               />
               <Figure
                 asset={models.player}
+                inspectBone={inspection?.role==='player' ? inspection.bone : undefined}
+                onJointStatus={setJointStatus}
                 x={playerX}
                 ghost={!side}
                 track={playerTrack}
@@ -640,6 +828,12 @@ export function Smart3DModels({
             </Suspense>
           </Canvas>
         </SceneBoundary>
+        <View
+          collapsable={false}
+          style={StyleSheet.absoluteFillObject}
+          onLayout={viewport.onLayout}
+          {...viewport.panHandlers}
+        />
         {loading ? (
           <View pointerEvents="none" style={styles.center}>
             <ActivityIndicator size="small" color="#7AECFF" />
@@ -649,6 +843,35 @@ export function Smart3DModels({
       </View>
       {hideControls ? null : (
         <>
+          <Smart3DJointInspector value={inspection} status={jointStatus}
+            onChange={(choice)=>{ setJointStatus('visible'); setInspection(choice) }} />
+          <View style={styles.cameraControls}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('analysis.smart3dMoveCamera', { defaultValue: 'Move camera' })}
+              accessibilityState={{ selected: moveMode }}
+              testID={testID ? `${testID}-move` : undefined}
+              onPress={() => setMoveMode((previous) => !previous)}
+              style={[styles.ctrl, moveMode && styles.activeControl]}
+            >
+              <MaterialCommunityIcons name="cursor-move" size={20} color={UI.text} />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('analysis.smart3dZoomOut', { defaultValue: 'Zoom out' })}
+              disabled={zoom <= MIN_ZOOM} accessibilityState={{ disabled: zoom <= MIN_ZOOM }}
+              onPress={() => viewport.zoomBy(1 / 1.35)} style={[styles.ctrl, zoom <= MIN_ZOOM && styles.ctrlOff]}>
+              <Ionicons name="remove" size={22} color={UI.text} />
+            </Pressable>
+            <Text allowFontScaling={false} style={[styles.zoomValue, { fontFamily: theme.mediumFont }]}>{Number(zoom.toFixed(2))}×</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('analysis.smart3dZoomIn', { defaultValue: 'Zoom in' })}
+              disabled={zoom >= MAX_ZOOM} accessibilityState={{ disabled: zoom >= MAX_ZOOM }}
+              onPress={() => viewport.zoomBy(1.35)} style={[styles.ctrl, zoom >= MAX_ZOOM && styles.ctrlOff]}>
+              <Ionicons name="add" size={22} color={UI.text} />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('analysis.smart3dResetCamera', { defaultValue: 'Reset camera' })}
+              onPress={resetCamera} style={styles.ctrl} testID={testID ? `${testID}-reset` : undefined}>
+              <MaterialCommunityIcons name="restore" size={20} color={UI.text} />
+            </Pressable>
+          </View>
           <View
             style={styles.scrubWrap}
             onLayout={(e) => {
@@ -742,6 +965,9 @@ const styles = StyleSheet.create({
     borderColor: '#FFFFFF',
   },
   scrubLabel: { color: '#7AECFF', fontSize: 11, alignSelf: 'flex-end' },
+  cameraControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  activeControl: { backgroundColor: '#0048FF', borderColor: '#7AECFF' },
+  zoomValue: { color: UI.text, fontSize: 12, minWidth: 36, textAlign: 'center' },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16 },
   ctrl: {
     width: 44,

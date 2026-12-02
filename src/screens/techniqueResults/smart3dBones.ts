@@ -504,30 +504,32 @@ export function playerBoneTrack(
   }
 
   const built: { t: number; sample: BoneSample }[] = []
-  let worldCount = 0
+  let imageCount = 0
 
   for (const row of frames) {
     if (row.frame < from || row.frame > to) continue
     let joints: BioJoints | null = null
     let fromWorld = false
     let worldDrop: number | null = null
+    // Image flexions first — they follow the visible swing. World 3D on side-on
+    // padel clips often reads elbows/shoulders nearly straight (jumping-jack A-pose).
+    joints = jointsFromImage(row.landmarks)
+    if (joints) imageCount++
     if (row.world) {
       const got = jointsFromWorld(row.world, standingAnkleY)
       if (got) {
-        joints = got.joints
-        fromWorld = true
-        worldCount++
         if (standingAnkleY > 0.2) {
           const anL = worldToChar(row.world.LEFT_ANKLE!)
           const anR = worldToChar(row.world.RIGHT_ANKLE!)
           worldDrop = crouchDropFromAnkles(anL, anR, standingAnkleY)
         }
+        if (!joints) {
+          joints = got.joints
+          fromWorld = true
+        }
       }
     }
-    if (!joints) {
-      joints = jointsFromImage(row.landmarks)
-      if (!joints) continue
-    }
+    if (!joints) continue
     const u = clamp((row.frame - from) / Math.max(1e-3, to - from), 0, 1)
     built.push({
       t: row.frame,
@@ -549,9 +551,9 @@ export function playerBoneTrack(
   }
   const start = times[0]!
   const end = times[times.length - 1]!
-  const usedWorld = worldCount / built.length >= 0.5
+  const usedWorld = imageCount / built.length < 0.5
   if (__DEV__ && !usedWorld) {
-    console.warn('[smart3d] bone track using image landmarks (no world on most frames)')
+    console.warn('[smart3d] bone track using image landmarks for mesh swing')
   }
   return {
     samples,
@@ -590,20 +592,43 @@ export function poseFrameAtSwingT(
   side: 'LEFT' | 'RIGHT' = 'RIGHT',
   strokeOverride?: Partial<StrokeWindow> | null
 ): PoseFrameRow | null {
+  const pair = poseFramePairAtSwingT(frames, impactFrame, fps, playT, side, strokeOverride)
+  if (!pair) return null
+  return pair.alpha < 0.5 ? pair.a : pair.b
+}
+
+/**
+ * Two MediaPipe rows that bracket the swing playhead, plus blend weight in [0,1].
+ * Continuous sampling between frames is what keeps the skinned figures fluid on Play.
+ */
+export function poseFramePairAtSwingT(
+  frames: PoseFrameRow[] | undefined,
+  impactFrame: number | null,
+  fps: number | null,
+  playT: number,
+  side: 'LEFT' | 'RIGHT' = 'RIGHT',
+  strokeOverride?: Partial<StrokeWindow> | null
+): { a: PoseFrameRow; b: PoseFrameRow; alpha: number; targetFrame: number } | null {
   if (!frames?.length) return null
   const stroke = resolveStrokeWindow(frames, impactFrame, fps, side, strokeOverride)
   const span = Math.max(1e-3, stroke.endFrame - stroke.startFrame)
   const target = stroke.startFrame + clamp(playT, 0, 1) * span
-  let best = frames[0]!
-  let bestD = Math.abs(best.frame - target)
+
+  // Closest frame at-or-before and at-or-after the playhead (order-independent).
+  let lo: PoseFrameRow | null = null
+  let hi: PoseFrameRow | null = null
   for (const row of frames) {
-    const d = Math.abs(row.frame - target)
-    if (d < bestD) {
-      best = row
-      bestD = d
-    }
+    if (row.frame <= target && (!lo || row.frame > lo.frame)) lo = row
+    if (row.frame >= target && (!hi || row.frame < hi.frame)) hi = row
   }
-  return best
+  if (!lo && !hi) return null
+  if (!lo) lo = hi!
+  if (!hi) hi = lo!
+  if (lo.frame === hi.frame) {
+    return { a: lo, b: hi, alpha: 0, targetFrame: target }
+  }
+  const alpha = clamp((target - lo.frame) / Math.max(1e-3, hi.frame - lo.frame), 0, 1)
+  return { a: lo, b: hi, alpha, targetFrame: target }
 }
 
 /** DEV freeze-frame QA line for Compare scrub. */
