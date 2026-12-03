@@ -646,11 +646,8 @@ export function ActivitiesVideoAnalysis({
   }
 
   /** Action Plan Priority / Improve Next → Your Shot VS Ideal Form (not Smart 3D). */
-  function openMistakeFix(id: MistakeId) {
-    // Keep the same body part the Action Plan tile shows (racket≠wrist, foot≠knee).
-    const joint: ViewJoint =
-      id === 'foot' ? 'feet' : id === 'racket' ? 'racket' : id === 'torso' ? 'torso' : 'elbow'
-    setShotVsIdealJoint(joint)
+  function openMistakeFix(id: ViewJoint) {
+    setShotVsIdealJoint(id)
     setOverviewDetail('shotVsIdeal')
   }
 
@@ -1289,18 +1286,8 @@ export function ActivitiesVideoAnalysis({
                   : null
               }
               onOpenFix={openMistakeFix}
-              onSeeCorrectMovement={() => {
-                const focus = mistakeFocusOrder(aiSections?.technicalErrors ?? [])
-                const first = focus[0]
-                const joint: ViewJoint =
-                  first === 'foot'
-                    ? 'feet'
-                    : first === 'racket'
-                      ? 'racket'
-                      : first === 'torso'
-                        ? 'torso'
-                        : 'elbow'
-                setShotVsIdealJoint(joint)
+              onSeeCorrectMovement={(firstId) => {
+                setShotVsIdealJoint(firstId)
                 setOverviewDetail('shotVsIdeal')
               }}
             />
@@ -1311,6 +1298,7 @@ export function ActivitiesVideoAnalysis({
         <>
         <View style={{ paddingHorizontal: SCREEN_GUTTER, marginBottom: 16 }}>
           <AnalysisOverview
+            analysisId={session.analysisId}
             videoUri={videoUri(session.videoPath)}
             videoKey={session.analysisId}
             poseFrames={poseFrames}

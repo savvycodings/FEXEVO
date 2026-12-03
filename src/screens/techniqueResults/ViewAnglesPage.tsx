@@ -1,5 +1,5 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
-import { Image, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -106,6 +106,22 @@ function bodyCenter(row: PoseFrameRow | null): { x: number; y: number } {
     .map((n) => row.landmarks[n])
     .filter((p) => landmarkVisOk(p))
   if (!pts.length) return { x: 0.5, y: 0.5 }
+  return {
+    x: pts.reduce((a, p) => a + p!.x, 0) / pts.length,
+    y: pts.reduce((a, p) => a + p!.y, 0) / pts.length,
+  }
+}
+
+/** Normalized (0–1) focus point for a selected joint on a pose frame, falling back to body center. */
+function jointFocusPoint(
+  row: PoseFrameRow | null,
+  joint: ViewJoint,
+  side: 'LEFT' | 'RIGHT'
+): { x: number; y: number } {
+  if (!row) return { x: 0.5, y: 0.5 }
+  const names = jointLandmarks(joint, side)
+  const pts = names.map((n) => row.landmarks[n]).filter((p) => landmarkVisOk(p))
+  if (!pts.length) return bodyCenter(row)
   return {
     x: pts.reduce((a, p) => a + p!.x, 0) / pts.length,
     y: pts.reduce((a, p) => a + p!.y, 0) / pts.length,
@@ -306,10 +322,66 @@ export function ViewAnglesPage({
   const coverSide = Math.max(videoW, videoH)
   const panelW = aspect >= 1 ? coverSide : coverSide / aspect
   const panelH = panelW * aspect
-  const center = useMemo(() => bodyCenter(contactPose), [contactPose])
-  const clamp = (v: number, max: number) => Math.max(-max, Math.min(0, v))
-  const offsetX = videoW > 0 ? clamp(videoW / 2 - center.x * panelW, panelW - videoW) : 0
-  const offsetY = videoH > 0 ? clamp(videoH / 2 - center.y * panelH, panelH - videoH) : 0
+  const activePhaseAt = phases.find((p) => p.id === phase)?.at ?? impactAt
+  const activePose = useMemo(
+    () => (activePhaseAt != null ? nearestPoseByFrame(poseFrames, activePhaseAt) : contactPose),
+    [poseFrames, activePhaseAt, contactPose]
+  )
+  const focus = useMemo(() => jointFocusPoint(activePose, joint, side), [activePose, joint, side])
+  const zoomTarget = mode === 'angles' ? 1.45 : 1
+  const clampRange = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
+  const targetTx =
+    videoW > 0
+      ? clampRange(
+          videoW / 2 - panelW / 2 - (focus.x * panelW - panelW / 2) * zoomTarget,
+          videoW - (panelW / 2) * (1 + zoomTarget),
+          (panelW / 2) * (zoomTarget - 1)
+        )
+      : 0
+  const targetTy =
+    videoH > 0
+      ? clampRange(
+          videoH / 2 - panelH / 2 - (focus.y * panelH - panelH / 2) * zoomTarget,
+          videoH - (panelH / 2) * (1 + zoomTarget),
+          (panelH / 2) * (zoomTarget - 1)
+        )
+      : 0
+
+  const animTx = useRef(new Animated.Value(targetTx)).current
+  const animTy = useRef(new Animated.Value(targetTy)).current
+  const animScale = useRef(new Animated.Value(zoomTarget)).current
+  const hasFramedRef = useRef(false)
+
+  useEffect(() => {
+    if (videoW <= 0 || videoH <= 0) return
+    if (!hasFramedRef.current) {
+      hasFramedRef.current = true
+      animTx.setValue(targetTx)
+      animTy.setValue(targetTy)
+      animScale.setValue(zoomTarget)
+      return
+    }
+    Animated.parallel([
+      Animated.timing(animTx, {
+        toValue: targetTx,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(animTy, {
+        toValue: targetTy,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(animScale, {
+        toValue: zoomTarget,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start()
+  }, [targetTx, targetTy, zoomTarget, videoW, videoH, animTx, animTy, animScale])
 
   const pickPhase = (p: Phase) => {
     setPhase(p.id)
@@ -373,7 +445,20 @@ export function ViewAnglesPage({
         <View style={[styles.stageHousing, { width: housingW }]}>
           <View testID="viewAnglesStage" style={[styles.stage, { width: videoW, height: videoH || videoW }]}>
             {videoW > 0 && videoUri ? (
-              <View style={{ position: 'absolute', left: offsetX, top: offsetY, width: panelW, height: panelH }}>
+              <Animated.View
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  width: panelW,
+                  height: panelH,
+                  transform: [
+                    { translateX: animTx },
+                    { translateY: animTy },
+                    { scale: animScale },
+                  ],
+                }}
+              >
                 <TechniqueAnalysisVideoPanel
                   {...panelProps}
                   videoKey={`${videoKey}-angles`}
@@ -384,7 +469,7 @@ export function ViewAnglesPage({
                   startFraction={startFraction}
                   seekTo={seek}
                 />
-              </View>
+              </Animated.View>
             ) : null}
             <Pressable
               testID="viewAnglesFullscreen"

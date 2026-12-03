@@ -708,6 +708,7 @@ export const es = {
     mistakeElbowBody: "Codo demasiado cerca en prep.",
     mistakeElbowWhy: "Codo metido limita rotación y velocidad.",
     mistakeElbowTarget: "Objetivo: 65° – 95°",
+    mistakeHead: "Posición de la cabeza",
     mistakeHeadBody: "Cabeza se mueve en el swing.",
     mistakeHeadWhy: "Cabeza quieta estabiliza la cadena.",
     mistakeHeadProblem: "Cabeza inestable",

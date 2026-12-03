@@ -708,6 +708,7 @@ export const en = {
     mistakeElbowBody: "Elbow too close at prep.",
     mistakeElbowWhy: "Rotate your elbow further and keep it in front of your body before contact.",
     mistakeElbowTarget: "Target: 65° – 95°",
+    mistakeHead: "Head Position",
     mistakeHeadBody: "Head drifts through the swing.",
     mistakeHeadWhy: "A quiet head steadies the chain.",
     mistakeHeadProblem: "Head not steady",

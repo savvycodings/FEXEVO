@@ -47,10 +47,12 @@ import {
   poseSegmentColor,
   type PoseFrameRow,
 } from '../../lib/techniquePose'
+import { useContactJoints } from '../../lib/jointsApi'
+import { BodyPartGlyph } from './bodyPartGlyphs'
 import { DialCaption } from './DialCaption'
+import { overviewPriorityFixes } from './priorityFixes'
 
 type Detail = 'overview' | 'pose' | 'compare' | 'drills' | 'shotVsIdeal' | 'trackProgress' | 'mistakes'
-type PriorityPartId = 'elbow' | 'knee' | 'feet'
 
 const CARD_BG = '#001950'
 const ACCENT = '#00B8FF'
@@ -98,13 +100,9 @@ function MetricIcon({ metric, size = 24 }: { metric: PhysicalMetricKey; size?: n
   }
   return <LocalSvgAsset assetModule={ICON_METRIC[metric]} width={size} height={size} />
 }
-const ICON_PRIORITY: Record<'elbow' | 'knee' | 'feet', ReturnType<typeof require>> = {
-  elbow: require('../../../assets/aicoach/analysis/priority-elbow.svg'),
-  knee: require('../../../assets/aicoach/analysis/priority-knee.svg'),
-  feet: require('../../../assets/aicoach/analysis/priority-foot.svg'),
-}
 
 type Props = {
+  analysisId?: string | null
   videoUri: string | null
   videoKey: string
   poseFrames?: PoseFrameRow[]
@@ -192,13 +190,6 @@ const RING_STROKE = 6
 const GLOW = 4
 const RING_R = RING / 2 - RING_STROKE / 2 - GLOW - 1
 const RING_C = 2 * Math.PI * RING_R
-
-type PriorityPart = { id: PriorityPartId; labelKey: string; tone: 'high' | 'adjust' }
-const PRIORITY_PARTS: PriorityPart[] = [
-  { id: 'elbow', labelKey: 'analysis.smart3dElbow', tone: 'high' },
-  { id: 'knee', labelKey: 'analysis.smart3dKnee', tone: 'high' },
-  { id: 'feet', labelKey: 'analysis.priorityFoot', tone: 'adjust' },
-]
 
 /** Progress CTA: three rising bars in #00B8FF (Figma 6283:51673). */
 function ProgressBarsIcon({ size = 24 }: { size?: number }) {
@@ -548,6 +539,7 @@ function AnalysisFullscreen({
 }
 
 export function AnalysisOverview({
+  analysisId = null,
   videoUri,
   videoKey,
   poseFrames,
@@ -571,6 +563,11 @@ export function AnalysisOverview({
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const { height: windowHeight } = useWindowDimensions()
+  const contact = useContactJoints(analysisId)
+  const priorityParts = useMemo(
+    () => overviewPriorityFixes(contact, weaknesses ?? [], 3),
+    [contact, weaknesses]
+  )
   /** Short screens get denser chrome so the Overview video stays a usable size. */
   const compact = windowHeight < 740
   /** Priority-pill icons can stay a touch larger on tall phones; CTAs always use 18. */
@@ -1081,13 +1078,14 @@ export function AnalysisOverview({
           <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.7)" />
         </View>
         <View style={styles.priorityPills}>
-          {PRIORITY_PARTS.map((part) => {
+          {priorityParts.map((part) => {
             const high = part.tone === 'high'
+            const label = t(`analysis.viewAnglesPage.joints.${part.id}`)
             return (
               <Pressable
                 key={part.id}
                 accessibilityRole="button"
-                accessibilityLabel={t(part.labelKey)}
+                accessibilityLabel={label}
                 testID={`overview-priority-${part.id}`}
                 onPress={onPriorityFixes}
                 style={[
@@ -1096,7 +1094,7 @@ export function AnalysisOverview({
                   high ? styles.priorityJointHigh : styles.priorityJointAdjust,
                 ]}
               >
-                <LocalSvgAsset assetModule={ICON_PRIORITY[part.id]} width={iconSz} height={iconSz} />
+                <BodyPartGlyph id={part.id} size={iconSz} severity={high ? 'high' : 'medium'} />
                 <Text
                   allowFontScaling={false}
                   numberOfLines={1}
@@ -1106,7 +1104,7 @@ export function AnalysisOverview({
                     { fontFamily: theme.mediumFont },
                   ]}
                 >
-                  {t(part.labelKey)}
+                  {label}
                 </Text>
               </Pressable>
             )

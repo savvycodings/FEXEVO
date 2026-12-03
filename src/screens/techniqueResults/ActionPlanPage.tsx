@@ -8,12 +8,12 @@ import { ThemeContext } from '../../context'
 import { CoachTabOrb } from '../../components/CoachCharacterAvatar'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
 import { useContactJoints, type ContactJoint, type JointReading } from '../../lib/jointsApi'
-import { poseAngle } from '../../lib/poseJointAngles'
+import { poseAngle, type PoseAngleJoint } from '../../lib/poseJointAngles'
 import { nearestPoseByFrame, type PoseFrameRow } from '../../lib/techniquePose'
-import { mistakeFocusOrder, type MistakeId } from './BiggestMistakesView'
 import { BodyPartGlyph } from './bodyPartGlyphs'
 import type { BodyPartId } from './jointIcons'
 import { dominantSide } from './movementTimeline'
+import { actionPlanFixes, type PriorityFix } from './priorityFixes'
 
 type Props = {
   shotLabel: string | null
@@ -26,8 +26,8 @@ type Props = {
   /** Pose frames — fill missing /joints angles the same way Smart 3D does. */
   poseFrames?: PoseFrameRow[]
   impactFrame?: number | null
-  onOpenFix: (id: MistakeId) => void
-  onSeeCorrectMovement: () => void
+  onOpenFix: (id: BodyPartId) => void
+  onSeeCorrectMovement: (firstId: BodyPartId) => void
 }
 
 const GOOD = '#11DF97'
@@ -39,40 +39,45 @@ const ICON_PLAY = require('../../../assets/aicoach/analysis/action-plan/icon-pla
 const ICON_ARROW = require('../../../assets/aicoach/analysis/action-plan/icon-arrow.svg')
 const ICON_BULB = require('../../../assets/aicoach/analysis/action-plan/icon-coaching-bulb.png')
 
-const TITLE_KEY: Record<MistakeId, string> = {
+const TITLE_KEY: Record<BodyPartId, string> = {
+  head: 'analysis.mistakeHead',
+  shoulder: 'analysis.mistakeShoulder',
   elbow: 'analysis.mistakeElbow',
-  racket: 'analysis.mistakeRacket',
+  wrist: 'analysis.mistakeWrist',
   torso: 'analysis.mistakeTorso',
-  foot: 'analysis.mistakeFoot',
+  knee: 'analysis.mistakeKnee',
+  feet: 'analysis.mistakeFoot',
+  racket: 'analysis.mistakeRacket',
 }
 
-const BODY_KEY: Record<MistakeId, string> = {
+const BODY_KEY: Record<BodyPartId, string> = {
+  head: 'analysis.mistakeHeadBody',
+  shoulder: 'analysis.mistakeShoulderBody',
   elbow: 'analysis.mistakeElbowBody',
-  racket: 'analysis.mistakeRacketBody',
+  wrist: 'analysis.mistakeWristBody',
   torso: 'analysis.mistakeTorsoBody',
-  foot: 'analysis.mistakeFootBody',
+  knee: 'analysis.mistakeKneeBody',
+  feet: 'analysis.mistakeFootBody',
+  racket: 'analysis.mistakeRacketBody',
 }
 
-const WHY_KEY: Record<MistakeId, string> = {
+const WHY_KEY: Record<BodyPartId, string> = {
+  head: 'analysis.mistakeHeadWhy',
+  shoulder: 'analysis.mistakeShoulderWhy',
   elbow: 'analysis.mistakeElbowWhy',
-  racket: 'analysis.mistakeRacketWhy',
+  wrist: 'analysis.mistakeWristWhy',
   torso: 'analysis.mistakeTorsoWhy',
-  foot: 'analysis.mistakeFootWhy',
+  knee: 'analysis.mistakeKneeWhy',
+  feet: 'analysis.mistakeFootWhy',
+  racket: 'analysis.mistakeRacketWhy',
 }
 
-const JOINT_FOR: Record<MistakeId, ContactJoint | null> = {
+const SERVED_JOINT_FOR: Partial<Record<BodyPartId, ContactJoint>> = {
+  shoulder: 'shoulder',
   elbow: 'elbow',
-  racket: 'wrist',
+  wrist: 'wrist',
   torso: 'torso',
-  foot: 'knee',
-}
-
-/** Rail glyph for each fix (foot uses the rail's `feet` icon). */
-const ROW_PART: Record<MistakeId, BodyPartId> = {
-  elbow: 'elbow',
-  racket: 'racket',
-  torso: 'torso',
-  foot: 'feet',
+  knee: 'knee',
 }
 
 function metricParts(reading: JointReading | null) {
@@ -112,12 +117,10 @@ export function ActionPlanPage({
   const contact = useContactJoints(analysisId)
 
   const ordered = useMemo(() => {
-    const focus = mistakeFocusOrder(errors)
-    // Always surface every coaching fix (elbow / racket / torso / foot), not a top-2 truncate.
-    const fallback: MistakeId[] = ['elbow', 'racket', 'torso', 'foot']
-    const list = focus.length ? focus : fallback
-    return { first: list[0]!, rest: list.slice(1) }
-  }, [errors])
+    const list: PriorityFix[] = actionPlanFixes(contact, errors)
+    const fallback: PriorityFix = { id: 'elbow', tone: 'high' }
+    return { first: list[0] ?? fallback, rest: list.slice(1) }
+  }, [contact, errors])
 
   const contactPose = useMemo(() => {
     if (!poseFrames?.length) return null
@@ -129,13 +132,12 @@ export function ActionPlanPage({
   const side = contact?.side ?? (poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT')
 
   const shotName = shotLabel?.trim() || t('analysis.viewAnglesPage.shotFallback')
-  const reading = (id: MistakeId): JointReading | null => {
-    const joint = JOINT_FOR[id]
-    if (!joint) return null
-    const served = contact?.joints[joint] ?? null
-    // /joints can lag or miss a landmark (esp. wrist→racket on Android). Fill `you` from pose.
+  const reading = (id: BodyPartId): JointReading | null => {
+    const joint = SERVED_JOINT_FOR[id] ?? null
+    const served = joint ? (contact?.joints[joint] ?? null) : null
+    // /joints can lag or miss a landmark, and head/feet/racket are pose-derived. Fill `you` from pose.
     if (served?.you != null) return served
-    const you = contactPose ? poseAngle(contactPose, joint, side) : null
+    const you = contactPose ? poseAngle(contactPose, id as PoseAngleJoint, side) : null
     if (you == null) return served
     const rounded = Math.round(you)
     const pro = served?.pro ?? null
@@ -154,7 +156,7 @@ export function ActionPlanPage({
     }
   }
 
-  function coachingCue(id: MistakeId, r: JointReading | null): string | null {
+  function coachingCue(id: BodyPartId, r: JointReading | null): string | null {
     const deg = r?.deltaDeg != null ? Math.abs(Math.round(r.deltaDeg)) : 0
     if (r?.messageKey) {
       const key = `analysis.${r.messageKey}`
@@ -164,8 +166,8 @@ export function ActionPlanPage({
     return t(WHY_KEY[id])
   }
 
-  const firstReading = reading(ordered.first)
-  const firstCue = coachingCue(ordered.first, firstReading)
+  const firstReading = reading(ordered.first.id)
+  const firstCue = coachingCue(ordered.first.id, firstReading)
   const firstMetrics = metricParts(firstReading)
 
   return (
@@ -185,7 +187,7 @@ export function ActionPlanPage({
       </View>
 
       <Pressable
-        onPress={() => onOpenFix(ordered.first)}
+        onPress={() => onOpenFix(ordered.first.id)}
         accessibilityRole="button"
         style={styles.priorityPress}
         testID="action-plan-priority"
@@ -215,9 +217,13 @@ export function ActionPlanPage({
               {t('analysis.priority01FixFirst')}
             </Text>
             <View style={styles.priorityTitleRow}>
-              <BodyPartGlyph id={ROW_PART[ordered.first]} size={22} severity="high" />
+              <BodyPartGlyph
+                id={ordered.first.id}
+                size={22}
+                severity={ordered.first.tone === 'high' ? 'high' : 'medium'}
+              />
               <Text allowFontScaling={false} numberOfLines={1} style={[styles.priorityTitle, { fontFamily: theme.mediumFont }]}>
-                {t(TITLE_KEY[ordered.first])}
+                {t(TITLE_KEY[ordered.first.id])}
               </Text>
             </View>
 
@@ -296,7 +302,8 @@ export function ActionPlanPage({
           <Text allowFontScaling={false} style={[styles.improveTitle, { fontFamily: theme.mediumFont }]}>
             {t('analysis.improveNext')}
           </Text>
-          {ordered.rest.map((id, i) => {
+          {ordered.rest.map((item, i) => {
+            const { id, tone } = item
             const r = reading(id)
             const { you, target } = metricParts(r)
             return (
@@ -313,7 +320,7 @@ export function ActionPlanPage({
                     {String(i + 2).padStart(2, '0')}
                   </Text>
                 </View>
-                <BodyPartGlyph id={ROW_PART[id]} size={22} severity="medium" />
+                <BodyPartGlyph id={id} size={22} severity={tone === 'high' ? 'high' : 'medium'} />
                 <View style={styles.secondaryCopy}>
                   <Text allowFontScaling={false} numberOfLines={1} style={[styles.secondaryTitle, { fontFamily: theme.mediumFont }]}>
                     {t(TITLE_KEY[id])}
@@ -341,7 +348,7 @@ export function ActionPlanPage({
       ) : null}
 
       <Pressable
-        onPress={onSeeCorrectMovement}
+        onPress={() => onSeeCorrectMovement(ordered.first.id)}
         accessibilityRole="button"
         style={styles.cta}
         testID="action-plan-correct-movement"

@@ -55,40 +55,72 @@ function toJoints(raw: unknown): ContactJoints | null {
   }
 }
 
-/** Contact-frame joint angles for a saved shot; null until loaded or when the shot has no pose data. */
-export function useContactJoints(analysisId: string | null | undefined, reloadKey = 0): ContactJoints | null {
-  const [state, setState] = useState<ContactJoints | null>(null)
-  useEffect(() => {
-    if (!analysisId) {
-      setState(null)
-      return
-    }
-    let cancelled = false
-    setState(null)
+const contactJointsCache = new Map<string, ContactJoints>()
+const inFlightJoints = new Map<string, Promise<ContactJoints | null>>()
+const MAX_CACHE_ENTRIES = 60
 
-    const load = async (attempt: number) => {
+function cacheJoints(analysisId: string, data: ContactJoints) {
+  if (contactJointsCache.size >= MAX_CACHE_ENTRIES && !contactJointsCache.has(analysisId)) {
+    const oldest = contactJointsCache.keys().next().value
+    if (oldest) contactJointsCache.delete(oldest)
+  }
+  contactJointsCache.set(analysisId, data)
+}
+
+async function fetchContactJointsWithRetry(analysisId: string): Promise<ContactJoints | null> {
+  const existing = inFlightJoints.get(analysisId)
+  if (existing) return existing
+
+  const run = (async () => {
+    for (let attempt = 0; attempt <= 4; attempt++) {
       try {
         const res = await authClient.$fetch(`/technique/analysis/${analysisId}/joints`, {
           method: 'GET',
           headers: { Accept: 'application/json' },
         })
-        if (cancelled) return
         const parsed = toJoints(res)
         if (parsed) {
-          setState(parsed)
-          return
+          cacheJoints(analysisId, parsed)
+          return parsed
         }
       } catch {
         // Network / 409 pose-not-ready — retry below.
       }
       // Pose can lag the analysis row on Android (ngrok); retry a few times before giving up.
-      if (!cancelled && attempt < 4) {
+      if (attempt < 4) {
         await new Promise((r) => setTimeout(r, 700 * (attempt + 1)))
-        if (!cancelled) await load(attempt + 1)
       }
     }
+    return null
+  })().finally(() => {
+    inFlightJoints.delete(analysisId)
+  })
 
-    void load(0)
+  inFlightJoints.set(analysisId, run)
+  return run
+}
+
+/** Contact-frame joint angles for a saved shot; null until loaded or when the shot has no pose data. */
+export function useContactJoints(analysisId: string | null | undefined, reloadKey = 0): ContactJoints | null {
+  const [state, setState] = useState<ContactJoints | null>(() =>
+    analysisId ? (contactJointsCache.get(analysisId) ?? null) : null
+  )
+  useEffect(() => {
+    if (!analysisId) {
+      setState(null)
+      return
+    }
+    const cached = contactJointsCache.get(analysisId)
+    if (cached && reloadKey === 0) {
+      setState(cached)
+      return
+    }
+    let cancelled = false
+    if (!cached) setState(null)
+
+    void fetchContactJointsWithRetry(analysisId).then((parsed) => {
+      if (!cancelled && parsed) setState(parsed)
+    })
     return () => {
       cancelled = true
     }
