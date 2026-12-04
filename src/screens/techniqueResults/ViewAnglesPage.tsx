@@ -100,7 +100,7 @@ function JointBadge({ joint, size, severity }: { joint: ViewJoint; size: number;
 }
 
 /** Mid-body point (hips and shoulders) at contact, 0–1 in the frame. Falls back to the middle. */
-function bodyCenter(row: PoseFrameRow | null): { x: number; y: number } {
+export function bodyCenter(row: PoseFrameRow | null): { x: number; y: number } {
   if (!row) return { x: 0.5, y: 0.5 }
   const pts = ['LEFT_HIP', 'RIGHT_HIP', 'LEFT_SHOULDER', 'RIGHT_SHOULDER']
     .map((n) => row.landmarks[n])
@@ -113,7 +113,7 @@ function bodyCenter(row: PoseFrameRow | null): { x: number; y: number } {
 }
 
 /** Normalized (0–1) focus point for a selected joint on a pose frame, falling back to body center. */
-function jointFocusPoint(
+export function jointFocusPoint(
   row: PoseFrameRow | null,
   joint: ViewJoint,
   side: 'LEFT' | 'RIGHT'
@@ -129,7 +129,7 @@ function jointFocusPoint(
 }
 
 /** Landmark the joint is measured at; the torso reading sits on the hips. */
-function jointLandmarks(joint: ViewJoint, side: 'LEFT' | 'RIGHT'): string[] {
+export function jointLandmarks(joint: ViewJoint, side: 'LEFT' | 'RIGHT'): string[] {
   if (joint === 'torso') return ['LEFT_HIP', 'RIGHT_HIP']
   if (joint === 'head') return ['NOSE', `${side}_EAR`]
   if (joint === 'feet') return [`${side}_ANKLE`, `${side}_FOOT_INDEX`]

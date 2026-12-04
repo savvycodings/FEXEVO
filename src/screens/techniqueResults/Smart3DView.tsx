@@ -620,8 +620,8 @@ export function Smart3DView({
     return { player, ideal: idealRoot, playerBones, idealBones, side }
   }, [poseFrames, impactFrame, fps, idealPro, playerStroke])
 
-  /** DEV/QA stick overlay — off for ship; long-press Compare header to toggle. */
-  const [showDebugStick, setShowDebugStick] = useState(false)
+  /** Skeleton overlay on Ideal + Your Shot — on so retarget mismatch is visible. Long-press Compare header to toggle. */
+  const [showDebugStick, setShowDebugStick] = useState(true)
   // Gate on overlay world joints — not boneTrack.usedWorld (that can stay false when
   // the stroke window is short or hinge parsing skips frames even if world is present).
   const limited3d = Boolean(poseFrames?.length) && !poseFramesHaveWorld(poseFrames)
