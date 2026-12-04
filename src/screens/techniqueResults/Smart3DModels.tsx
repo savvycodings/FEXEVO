@@ -1,6 +1,7 @@
 import { Component, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
-import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber/native'
+import { Asset } from 'expo-asset'
+import { Canvas, useFrame, useThree } from '@react-three/fiber/native'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -55,22 +56,55 @@ if (typeof navigator !== 'undefined' && typeof navigator.userAgent !== 'string')
  */
 const RIGGED_PLAYER = require('../../../assets/smart3d/models/player-rigged-v13.glb')
 
-const MODELS = {
-  male: {
-    ideal: RIGGED_PLAYER,
-    player: RIGGED_PLAYER,
-  },
-  female: {
-    ideal: RIGGED_PLAYER,
-    player: RIGGED_PLAYER,
-  },
-} as const
-
-export type FigureGender = keyof typeof MODELS
+export type FigureGender = 'male' | 'female'
 
 /** Male unless the profile says Female (Other / Prefer not to say / unset use male). */
 export function figureGender(profileGender: string | null | undefined): FigureGender {
   return profileGender?.trim().toLowerCase() === 'female' ? 'female' : 'male'
+}
+
+type RigGltf = { scene: THREE.Object3D }
+
+/** Cache one parsed rig so Ideal + Your Shot never double-fetch the module id. */
+let riggedGltfPromise: Promise<RigGltf> | null = null
+
+function loadRiggedGltf(moduleId: number): Promise<RigGltf> {
+  if (!riggedGltfPromise) {
+    riggedGltfPromise = (async () => {
+      const asset = Asset.fromModule(moduleId)
+      await asset.downloadAsync()
+      if (!asset.localUri) throw new Error('[smart3d] glb localUri missing')
+      // Prefer fetch+parse over useLoader(moduleId) — Expo's fiber polyfill throws
+      // "Could not load {id}" when two Figures resolve the same require() in parallel.
+      const res = await fetch(asset.localUri)
+      if (!res.ok) throw new Error(`[smart3d] glb fetch failed ${res.status}`)
+      const buffer = await res.arrayBuffer()
+      return (await new GLTFLoader().parseAsync(buffer, '')) as RigGltf
+    })().catch((e) => {
+      riggedGltfPromise = null
+      throw e
+    })
+  }
+  return riggedGltfPromise
+}
+
+/** Load the shared v13 rig once outside useLoader, then clone per figure. */
+function useRiggedGltf(moduleId: number): RigGltf | null {
+  const [gltf, setGltf] = useState<RigGltf | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    loadRiggedGltf(moduleId)
+      .then((g) => {
+        if (!cancelled) setGltf(g)
+      })
+      .catch((e) => {
+        if (__DEV__) console.warn('[smart3d] glb parse failed', e)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [moduleId])
+  return gltf
 }
 
 /**
@@ -101,7 +135,7 @@ const REST_ROOT = { yaw: 0, tilt: 0, drop: 0 }
 type Clock = { t: number; playing: boolean }
 
 function Figure({
-  asset,
+  gltf,
   x,
   ghost,
   silver,
@@ -122,7 +156,7 @@ function Figure({
   inspectBone,
   onJointStatus,
 }: {
-  asset: number
+  gltf: RigGltf
   x: number
   ghost: boolean
   /** Cool silver look for Ideal Form until a dedicated silver GLB ships. */
@@ -143,8 +177,6 @@ function Figure({
   inspectBone?: string
   onJointStatus: (status: JointStatus) => void
 }) {
-  // Bundled module ids resolve through expo-asset in fiber's native loader polyfill.
-  const gltf = useLoader(GLTFLoader, asset as unknown as string)
   const prepared = useMemo(() => {
     // Skinned meshes need SkeletonUtils.clone so each figure gets its own skeleton.
     const root = cloneSkinned(gltf.scene)
@@ -160,10 +192,12 @@ function Figure({
     const box = new THREE.Box3().setFromObject(root)
     const size = box.getSize(new THREE.Vector3())
     const center = box.getCenter(new THREE.Vector3())
-    const stanceH = headY > hipsY ? (headY - box.min.y) * 1.08 : size.y
-    const scale = FIGURE_H / Math.max(stanceH, 1e-3)
-    root.scale.setScalar(scale)
-    root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale)
+    // No 1.08 shrink — that left the mesh short of the stick skull.
+    const stanceH = headY > hipsY ? headY - box.min.y : size.y
+    const baseScale = FIGURE_H / Math.max(stanceH, 1e-3)
+    const basePos = new THREE.Vector3(-center.x * baseScale, -box.min.y * baseScale, -center.z * baseScale)
+    root.scale.setScalar(baseScale)
+    root.position.copy(basePos)
     root.traverse((o) => {
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh) return
@@ -205,12 +239,14 @@ function Figure({
         `[smart3d] rig bones=${bonesByName.size} skinned=${skinnedMeshes.length} drivenMatch=${hit}/${driven.length} hipH=${calib.hipHeight.toFixed(3)} thigh=${calib.thighLen.toFixed(3)}`
       )
     }
-    return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib }
+    return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib, baseScale, basePos }
   }, [gltf, ghost, silver])
   const livePoseAvailable = useRef(false)
   const marker = useRef<THREE.Group>(null)
   const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
   const previousStatus = useRef('')
+  /** Smoothed mesh→stick height fill (stick is sibling of root — grow mesh only). */
+  const meshFill = useRef(1)
   const inspectionActive = !!inspectBone
   const hasPose = !!(poseFrames?.length || boneTrack)
   // Build the triangle index only while this figure is selected. Invalidate its pose
@@ -219,15 +255,17 @@ function Figure({
     [inspectionActive, hasPose, prepared, poseFrames, impactFrame, fps, strokeOverride, racketSide, boneTrack, track, mapTime])
   useEffect(() => { previousStatus.current=''; view.current.kick?.() }, [inspectBone, probe, view])
   const group = useRef<THREE.Group>(null)
-  const meshFlip = useRef<THREE.Group>(null)
   const loggedTrack = useRef(false)
   const qaBucket = useRef(-1)
   const stickPoseRef = useRef<AlignedPose | null>(null)
   /** Previous bone locals — slerped toward each IK solve so Play feels continuous. */
   const smoothPose = useRef<Map<string, { q: THREE.Quaternion; p: THREE.Vector3 }>>(new Map())
   const lastSampleT = useRef(0)
-  /** GLB bind faces −Z; Ry(π) turns the character to face the MP stick (+Z). */
-  const MESH_YAW = Math.PI
+  /**
+   * Lab lesson: stick + mesh must share ONE parent space (no meshFlip / pose-flip split).
+   * Bind faces −Z; yaw the whole figure group so both face the camera together.
+   */
+  const FACE_CAM = Math.PI
 
   useEffect(() => {
     onReady()
@@ -240,17 +278,22 @@ function Figure({
     qaBucket.current = -1
     smoothPose.current.clear()
     lastSampleT.current = 0
+    meshFill.current = 1
+    prepared.root.scale.setScalar(prepared.baseScale)
+    prepared.root.position.copy(prepared.basePos)
     view.current.kick?.()
-  }, [boneTrack, poseFrames, view])
+  }, [boneTrack, poseFrames, view, prepared])
 
   const softenBones = (delta: number, sampleT: number) => {
     // Big scrub jumps snap; small Play steps ease like the sample mixer scrubbing a clip.
     const jumped = Math.abs(sampleT - lastSampleT.current) > 0.07
     lastSampleT.current = sampleT
     const step = Math.min(Math.max(delta, 0), 1 / 20)
-    // Fast follow so elbows/knees stay on the stick through a decisive swing.
-    const alpha = jumped ? 1 : 1 - Math.exp(-step * 28)
+    // Arms ease a bit slower so a bad early elbow doesn't flash-contort the mesh.
+    const armBone = /Arm|Hand/
     for (const [name, bone] of prepared.bonesByName) {
+      const rate = armBone.test(name) ? 22 : 40
+      const alpha = jumped ? 1 : 1 - Math.exp(-step * rate)
       let slot = smoothPose.current.get(name)
       if (!slot) {
         slot = { q: bone.quaternion.clone(), p: bone.position.clone() }
@@ -269,32 +312,22 @@ function Figure({
     }
   }
 
-  /**
-   * IK is solved with meshFlip at identity (bind / −Z). The stick lives in +Z
-   * meshFlip space, so we yaw the mesh afterward. Skinning MUST be refreshed
-   * after that yaw — otherwise boneMatrices stay in bind space while the mesh
-   * parent is Ry(π), and limbs tear off the skeleton (floating racket, legs
-   * behind the torso, T-pose arms).
-   */
+  /** Refresh skinning after bone locals change (stick + mesh already share group space). */
   const commitSkinnedPose = () => {
     const g = group.current
-    const flip = meshFlip.current
     if (!g) return
-    if (flip) flip.rotation.set(0, MESH_YAW, 0)
     g.updateWorldMatrix(true, true)
     updateSkinnedMeshes(prepared.skinnedMeshes)
   }
 
   useFrame((_, delta) => {
     const g = group.current
-    const flip = meshFlip.current
     if (!g) return
     const t = mapTime ? mapTime(clock.current.t) : clock.current.t
     const sample = boneTrack ? sampleBoneTrack(boneTrack, t) : null
     const calib: RigCalibration = prepared.calib
-    // Stick = +Z MP facing. GLB bind is −Z; Ry(π) after IK so both face the same way.
-    // mirrorXZ registers the stick onto the yaw-flipped mesh hips (not the bind-side ghost).
-    // Blend neighboring MediaPipe frames so Ideal Form / Your Shot don't step pose-to-pose.
+    // Align into hip space (+Z forward), then Ry(180) into GLB bind (−Z forward).
+    // Without the flip, stick + mesh share FACE_CAM but start 180° apart → opposite legs.
     let aligned: AlignedPose | null = null
     if (poseFrames?.length) {
       const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
@@ -302,52 +335,77 @@ function Figure({
         const a = alignPoseFrame(pair.a, {
           figureH: FIGURE_H,
           calib,
-          mirrorXZ: true,
+          mirrorXZ: false,
           preferImage: true,
         })
         const b = alignPoseFrame(pair.b, {
           figureH: FIGURE_H,
           calib,
-          mirrorXZ: true,
+          mirrorXZ: false,
           preferImage: true,
         })
         if (a && b) aligned = lerpAlignedPose(a, b, pair.alpha)
         else aligned = a ?? b
+        if (aligned) aligned = flipAlignedPoseY180(aligned)
       }
     }
-    const ikPose = aligned ? flipAlignedPoseY180(aligned) : null
+    // Stick overlay (QA) — same flipped pose the mesh IK / biomech use.
     stickPoseRef.current = showDebugStick ? aligned : null
 
-    g.rotation.set(0, 0, 0)
     g.position.set(x, 0, 0)
-    // Solve IK in unflipped bind space, then yaw the mesh to face the stick.
-    if (flip) flip.rotation.set(0, 0, 0)
+    g.rotation.set(0, FACE_CAM + view.current.shown, 0)
     g.updateWorldMatrix(true, true)
 
     livePoseAvailable.current = false
     let aimed = 0
-    // Prefer calibrated hinge drive from the visible silhouette. That puts elbows /
-    // knees / hips on the shot instead of world-IK A-pose "jumping jacks".
-    // Full-body IK is only used when we have stick joints but no bone track.
-    if (boneTrack && sample) {
-      resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
-      aimed = applyLandmarkPose(prepared.bonesByName, prepared.restDirs, prepared.bind, sample)
-      livePoseAvailable.current = aimed > 0
-      softenBones(delta, t)
-      g.rotation.set(
-        sample.joints.spinePitch * 0.35,
-        view.current.shown + sample.root.yaw * 0.85,
-        sample.root.tilt * 0.55
-      )
-      g.position.set(x, -sample.root.drop * FIGURE_H, 0)
-      commitSkinnedPose()
-      if (__DEV__) {
-        const bucket = Math.round(t * 10)
-        if (qaBucket.current !== bucket) {
-          qaBucket.current = bucket
-          console.log(formatPoseMatchQa(sample, t), 'hinge')
-          if (aligned) {
-            // Stick is image-space; compare after commit so meshFlip matches.
+    /**
+     * Drive order — stick first so mesh joints lock to the overlay dots:
+     * 1) Stick IK: pelvis → spine → legs/feet → arms/hands → neck/head
+     *    (ankles/wrists/nose targets from the same AlignedPose the debug stick draws).
+     * 2) Hinge boneTrack only when MediaPipe frames are missing.
+     * 3) Torso yaw from coarse track as last resort.
+     */
+    if (aligned) {
+      try {
+        resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
+        // Grow mesh to stick torso (hip→nose). Stick is a sibling of root, so only the
+        // skinned figure scales — dots stay put and the body fills them.
+        const stickNose = aligned.joints.get('NOSE')
+        const stickHipL = aligned.joints.get('LEFT_HIP')
+        const stickHipR = aligned.joints.get('RIGHT_HIP')
+        if (stickNose && stickHipL && stickHipR) {
+          const stickTorso = Math.max(0.15, stickNose.y - 0.5 * (stickHipL.y + stickHipR.y))
+          const meshTorso = Math.max(0.15, calib.headY - calib.hipMid.y)
+          // 1.08: Head bone ≈ skull base; nudge so the nose dot sits mid-head, not above hair.
+          const target = THREE.MathUtils.clamp((stickTorso / meshTorso) * 1.08, 1, 1.32)
+          meshFill.current += (target - meshFill.current) * Math.min(1, delta * 8)
+        }
+        const fill = meshFill.current
+        prepared.root.scale.setScalar(prepared.baseScale * fill)
+        prepared.root.position.copy(prepared.basePos).multiplyScalar(fill)
+        // Solve IK in bind space (yaw 0) so stick locals match bone aims, then face camera.
+        // Yawing first made setBoneWorldAim treat local stick dirs as world → sockets fly off.
+        g.rotation.set(0, 0, 0)
+        g.position.set(x, 0, 0)
+        g.updateWorldMatrix(true, true)
+        aimed = applyIkRetarget(
+          prepared.bonesByName,
+          prepared.restDirs,
+          prepared.bind,
+          aligned,
+          calib,
+          prepared.bindPos,
+          g
+        )
+        livePoseAvailable.current = aimed > 0
+        softenBones(delta, t)
+        g.rotation.set(0, FACE_CAM + view.current.shown, 0)
+        g.position.set(x, 0, 0)
+        commitSkinnedPose()
+        if (__DEV__) {
+          const bucket = Math.round(t * 10)
+          if (qaBucket.current !== bucket) {
+            qaBucket.current = bucket
             const report = measureBiomech(
               prepared.bonesByName,
               aligned,
@@ -356,42 +414,33 @@ function Figure({
               sample,
               g
             )
-            console.log(formatBiomechQa(report))
+            console.log(formatBiomechQa(report), 'stick-link')
           }
         }
+        return
+      } catch (e) {
+        if (__DEV__) console.warn('[smart3d] stick IK frame failed', e)
+        livePoseAvailable.current = false
       }
-      return
     }
 
-    if (aligned && ikPose) {
-      aimed = applyIkRetarget(
-        prepared.bonesByName,
-        prepared.restDirs,
-        prepared.bind,
-        ikPose,
-        calib,
-        prepared.bindPos,
-        g
-      )
+    if (boneTrack && sample) {
+      resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
+      aimed = applyLandmarkPose(prepared.bonesByName, prepared.restDirs, prepared.bind, sample)
       livePoseAvailable.current = aimed > 0
       softenBones(delta, t)
-      // Pelvis already follows stick Y — do not also apply stick-crouch group drop.
-      g.rotation.set(0, view.current.shown, 0)
-      g.position.set(x, 0, 0)
+      g.rotation.set(
+        sample.joints.spinePitch * 0.35,
+        FACE_CAM + view.current.shown + sample.root.yaw * 0.85,
+        sample.root.tilt * 0.55
+      )
+      g.position.set(x, -sample.root.drop * FIGURE_H, 0)
       commitSkinnedPose()
       if (__DEV__) {
         const bucket = Math.round(t * 10)
         if (qaBucket.current !== bucket) {
           qaBucket.current = bucket
-          const report = measureBiomech(
-            prepared.bonesByName,
-            aligned,
-            t,
-            aimed,
-            sample,
-            g
-          )
-          console.log(formatBiomechQa(report))
+          console.log(formatPoseMatchQa(sample, t), 'hinge-fallback')
         }
       }
       return
@@ -399,11 +448,11 @@ function Figure({
 
     if (__DEV__ && !loggedTrack.current) {
       loggedTrack.current = true
-      console.log('[smart3d] no boneTrack — torso yaw only (T/A-pose limbs)')
+      console.log('[smart3d] no stick/boneTrack — torso yaw only (T/A-pose limbs)')
     }
     const pose = track ? sampleTrack(track, t) : REST_ROOT
     resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
-    g.rotation.set(0, view.current.shown + pose.yaw, pose.tilt)
+    g.rotation.set(0, FACE_CAM + view.current.shown + pose.yaw, pose.tilt)
     g.position.set(x, -pose.drop * FIGURE_H, 0)
     commitSkinnedPose()
   }, -2)
@@ -444,10 +493,9 @@ function Figure({
 
   return (
     <>
+    {/* Stick + mesh share this group — same lab architecture (one space, model follows stick). */}
     <group ref={group}>
-      <group ref={meshFlip} rotation={[0, MESH_YAW, 0]}>
-        <primitive object={prepared.root} />
-      </group>
+      <primitive object={prepared.root} />
       {showRacket ? <Smart3DRacket handBone={handBone} silver={silver} /> : null}
       {showDebugStick ? <Smart3DDebugStick poseRef={stickPoseRef} /> : null}
     </group>
@@ -647,12 +695,12 @@ export function Smart3DModels({
   const scrubW = useRef(1)
   const onPlayTimeRef = useRef(onPlayTime)
   onPlayTimeRef.current = onPlayTime
-  const models = MODELS[gender]
   const side = arrangement === 'side'
+  const sharedGltf = useRiggedGltf(RIGGED_PLAYER)
 
   useEffect(() => {
     setReady(0)
-  }, [gender])
+  }, [gender, sharedGltf])
 
   useEffect(() => {
     onPlayTimeRef.current?.(clock.current.t, clock.current.playing)
@@ -785,47 +833,50 @@ export function Smart3DModels({
             ) : (
               <Floor x={0} />
             )}
-            <Suspense fallback={null}>
-              <Figure
-                asset={models.ideal}
-                inspectBone={inspection?.role==='ideal' ? inspection.bone : undefined}
-                onJointStatus={setJointStatus}
-                x={side ? -SIDE_X : 0}
-                ghost={false}
-                silver
-                track={idealTrack}
-                boneTrack={idealBoneTrack}
-                clock={clock}
-                view={view}
-                mapTime={idealMapTime}
-                poseFrames={idealPoseFrames}
-                impactFrame={idealImpactFrame}
-                fps={idealFps}
-                racketSide={racketSide}
-                strokeOverride={idealStrokeOverride}
-                showRacket={showRacket}
-                onReady={() => setReady((n) => n + 1)}
-              />
-              <Figure
-                asset={models.player}
-                inspectBone={inspection?.role==='player' ? inspection.bone : undefined}
-                onJointStatus={setJointStatus}
-                x={playerX}
-                ghost={!side}
-                track={playerTrack}
-                boneTrack={playerBoneTrack}
-                clock={clock}
-                view={view}
-                poseFrames={poseFrames}
-                impactFrame={impactFrame}
-                fps={fps}
-                racketSide={racketSide}
-                strokeOverride={strokeOverride}
-                showDebugStick={showDebugStick}
-                showRacket={showRacket}
-                onReady={() => setReady((n) => n + 1)}
-              />
-            </Suspense>
+            {sharedGltf ? (
+              <Suspense fallback={null}>
+                <Figure
+                  gltf={sharedGltf}
+                  inspectBone={inspection?.role === 'ideal' ? inspection.bone : undefined}
+                  onJointStatus={setJointStatus}
+                  x={side ? -SIDE_X : 0}
+                  ghost={false}
+                  silver
+                  track={idealTrack}
+                  boneTrack={idealBoneTrack}
+                  clock={clock}
+                  view={view}
+                  mapTime={idealMapTime}
+                  poseFrames={idealPoseFrames}
+                  impactFrame={idealImpactFrame}
+                  fps={idealFps}
+                  racketSide={racketSide}
+                  strokeOverride={idealStrokeOverride}
+                  showDebugStick={showDebugStick}
+                  showRacket={showRacket}
+                  onReady={() => setReady((n) => n + 1)}
+                />
+                <Figure
+                  gltf={sharedGltf}
+                  inspectBone={inspection?.role === 'player' ? inspection.bone : undefined}
+                  onJointStatus={setJointStatus}
+                  x={playerX}
+                  ghost={!side}
+                  track={playerTrack}
+                  boneTrack={playerBoneTrack}
+                  clock={clock}
+                  view={view}
+                  poseFrames={poseFrames}
+                  impactFrame={impactFrame}
+                  fps={fps}
+                  racketSide={racketSide}
+                  strokeOverride={strokeOverride}
+                  showDebugStick={showDebugStick}
+                  showRacket={showRacket}
+                  onReady={() => setReady((n) => n + 1)}
+                />
+              </Suspense>
+            ) : null}
           </Canvas>
         </SceneBoundary>
         <View

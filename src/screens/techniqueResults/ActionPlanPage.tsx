@@ -1,8 +1,7 @@
-import { useContext, useMemo } from 'react'
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
+import { useContext, useMemo, useState } from 'react'
+import { Image, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { LinearGradient } from 'expo-linear-gradient'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { ResizeMode, Video } from 'expo-av'
 import { ThemeContext } from '../../context'
 import { CoachTabOrb } from '../../components/CoachCharacterAvatar'
@@ -14,6 +13,12 @@ import { BodyPartGlyph } from './bodyPartGlyphs'
 import type { BodyPartId } from './jointIcons'
 import { dominantSide } from './movementTimeline'
 import { actionPlanFixes, type PriorityFix } from './priorityFixes'
+import { jointFocusPoint, type ViewJoint } from './ViewAnglesPage'
+
+/** Same zoom as View Angles “angles” mode — crop the priority joint into the thumb. */
+const JOINT_THUMB_ZOOM = 1.45
+/** Default cover aspect (height/width) until we know the clip — phone portraits. */
+const DEFAULT_ASPECT = 16 / 9
 
 type Props = {
   shotLabel: string | null
@@ -98,6 +103,89 @@ function metricParts(reading: JointReading | null) {
 }
 
 /**
+ * Priority-card still: same joint zoom framing as View Angles (elbow → elbow crop, torso → hips, …).
+ */
+function PriorityJointThumb({
+  thumbUri,
+  videoUri,
+  focus,
+}: {
+  thumbUri?: string | null
+  videoUri?: string | null
+  focus: { x: number; y: number }
+}) {
+  const [box, setBox] = useState({ w: 0, h: 0 })
+  const onLayout = (e: LayoutChangeEvent) => {
+    const { width: w, height: h } = e.nativeEvent.layout
+    if (w <= 0 || h <= 0) return
+    setBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+  }
+
+  const zoom = JOINT_THUMB_ZOOM
+  const aspect = DEFAULT_ASPECT
+  const coverSide = Math.max(box.w, box.h)
+  const panelW = coverSide > 0 ? (aspect >= 1 ? coverSide : coverSide / aspect) : 0
+  const panelH = panelW * aspect
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
+  const tx =
+    box.w > 0 && panelW > 0
+      ? clamp(
+          box.w / 2 - panelW / 2 - (focus.x * panelW - panelW / 2) * zoom,
+          box.w - (panelW / 2) * (1 + zoom),
+          (panelW / 2) * (zoom - 1),
+        )
+      : 0
+  const ty =
+    box.h > 0 && panelH > 0
+      ? clamp(
+          box.h / 2 - panelH / 2 - (focus.y * panelH - panelH / 2) * zoom,
+          box.h - (panelH / 2) * (1 + zoom),
+          (panelH / 2) * (zoom - 1),
+        )
+      : 0
+
+  return (
+    <View style={styles.priorityThumb} onLayout={onLayout}>
+      {panelW > 0 ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: panelW,
+            height: panelH,
+            transform: [{ translateX: tx }, { translateY: ty }, { scale: zoom }],
+          }}
+        >
+          {thumbUri ? (
+            <Image source={{ uri: thumbUri }} style={styles.thumbImg} resizeMode="cover" />
+          ) : videoUri ? (
+            <Video
+              source={{ uri: videoUri }}
+              style={styles.thumbImg}
+              resizeMode={ResizeMode.COVER}
+              useNativeControls={false}
+              isLooping={false}
+              shouldPlay={false}
+            />
+          ) : null}
+        </View>
+      ) : thumbUri ? (
+        <Image source={{ uri: thumbUri }} style={styles.thumbImg} resizeMode="cover" />
+      ) : videoUri ? (
+        <Video
+          source={{ uri: videoUri }}
+          style={styles.thumbImg}
+          resizeMode={ResizeMode.COVER}
+          useNativeControls={false}
+          isLooping={false}
+          shouldPlay={false}
+        />
+      ) : null}
+    </View>
+  )
+}
+
+/**
  * Your analysis → Action Plan tab (Figma reference).
  * Priority 01 card + Improve Next tiles with per-fix coaching cues.
  */
@@ -169,6 +257,10 @@ export function ActionPlanPage({
   const firstReading = reading(ordered.first.id)
   const firstCue = coachingCue(ordered.first.id, firstReading)
   const firstMetrics = metricParts(firstReading)
+  const firstFocus = useMemo(
+    () => jointFocusPoint(contactPose, ordered.first.id as ViewJoint, side),
+    [contactPose, ordered.first.id, side],
+  )
 
   return (
     <View style={styles.page} testID="action-plan">
@@ -228,23 +320,7 @@ export function ActionPlanPage({
             </View>
 
             <View style={styles.priorityMetrics}>
-              <View style={styles.priorityThumb}>
-                {thumbUri ? (
-                  <Image source={{ uri: thumbUri }} style={styles.thumbImg} resizeMode="cover" />
-                ) : videoUri ? (
-                  <Video
-                    source={{ uri: videoUri }}
-                    style={styles.thumbImg}
-                    resizeMode={ResizeMode.COVER}
-                    useNativeControls={false}
-                    isLooping={false}
-                    shouldPlay={false}
-                  />
-                ) : null}
-                <View style={styles.thumbPlay}>
-                  <Ionicons name="play" size={22} color="#FFFFFF" style={{ marginLeft: 2 }} />
-                </View>
-              </View>
+              <PriorityJointThumb thumbUri={thumbUri} videoUri={videoUri} focus={firstFocus} />
 
               <View style={styles.metricsAndCue}>
                 <View style={styles.metricCols}>
@@ -454,11 +530,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#030A17',
   },
   thumbImg: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
-  thumbPlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   /** Right column: metrics on top, coaching cue below. */
   metricsAndCue: {
     flex: 1,

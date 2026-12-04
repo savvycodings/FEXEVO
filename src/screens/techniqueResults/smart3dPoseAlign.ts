@@ -203,13 +203,14 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
     }
   }
 
-  // Pull head/nose up onto the Head bone — hip-only scale often leaves the stick short.
+  // Prefer head height so the stick skull sits inside the mesh head (not floating above).
   const aNose = aligned.get('NOSE')
   if (aNose) {
     const mpHeadH = Math.max(0.2, aNose.y - mpFloorY)
     const targetHeadH = Math.max(0.2, targetHeadY - targetSoleY)
     const headScale = targetHeadH / mpHeadH
-    limbScale = 0.65 * limbScale + 0.35 * headScale
+    // Head-weighted: hip-only left the stick short; head-only can overshoot — bias head.
+    limbScale = 0.35 * limbScale + 0.65 * headScale
   }
 
   const out = new Map<string, THREE.Vector3>()
@@ -234,6 +235,26 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
     const lift = targetSoleY - outFloor
     if (Math.abs(lift) > 1e-5) {
       for (const p of out.values()) p.y += lift
+      outFloor = targetSoleY
+    }
+  }
+
+  // Final anatomical fit: feet on sole, nose on Head bone (mid-skull for the stick circle).
+  const outNose = out.get('NOSE')
+  const outHipL = out.get('LEFT_HIP')
+  const outHipR = out.get('RIGHT_HIP')
+  if (outNose && outHipL && outHipR && Number.isFinite(outFloor)) {
+    const span = outNose.y - outFloor
+    const targetSpan = Math.max(0.2, targetHeadY - targetSoleY)
+    if (span > 1e-3 && Math.abs(span - targetSpan) > 1e-3) {
+      const s = targetSpan / span
+      const hipX = 0.5 * (outHipL.x + outHipR.x)
+      const hipZ = 0.5 * (outHipL.z + outHipR.z)
+      for (const p of out.values()) {
+        p.y = (p.y - outFloor) * s + targetSoleY
+        p.x = hipX + (p.x - hipX) * s
+        p.z = hipZ + (p.z - hipZ) * s
+      }
     }
   }
 
