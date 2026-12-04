@@ -492,12 +492,13 @@ export function ShieldCoachCard({
   )
 
   return (
-    <View style={[styles.frame, { width, height }]}>
+    <View style={[styles.frame, { width, height }]} pointerEvents="none">
       {isWeb ? (
         <View style={[StyleSheet.absoluteFill, webShieldMaskStyle as any]}>{layersInner}</View>
       ) : (
         <MaskedView
           style={StyleSheet.absoluteFill}
+          pointerEvents="none"
           maskElement={
             <Image
               source={SHIELD_MASK}

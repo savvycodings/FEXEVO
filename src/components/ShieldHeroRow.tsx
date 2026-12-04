@@ -82,7 +82,7 @@ export function ShieldHeroRow({
 
   return (
     <View style={[stylesStatic.hero, { width: rowWidth }]}>
-      <View style={[stylesStatic.glow, { width: shieldDisplayW, height: shieldDisplayH }]}>
+      <View style={[stylesStatic.glow, { width: shieldDisplayW, height: shieldDisplayH }]} pointerEvents="none">
         <ShieldCoachCard
           coachName={coachName}
           coachImageUri={coachImageUri}
