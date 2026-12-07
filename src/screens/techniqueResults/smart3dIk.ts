@@ -6,21 +6,16 @@ import { V13_HINGES } from './smart3dRigProfile'
 const _parentQ = new THREE.Quaternion()
 const _parentInv = new THREE.Quaternion()
 const _boneW = new THREE.Quaternion()
-const _bindW = new THREE.Quaternion()
 const _restW = new THREE.Vector3()
 const _toTarget = new THREE.Vector3()
-const _pole = new THREE.Vector3()
-const _hinge = new THREE.Vector3()
-const _planar = new THREE.Vector3()
-const _axis = new THREE.Vector3()
 const _delta = new THREE.Quaternion()
-const _tmp = new THREE.Vector3()
 const _hipsW = new THREE.Vector3()
 const _midA = new THREE.Vector3()
 const _midB = new THREE.Vector3()
 const _rootPos = new THREE.Vector3()
 const _worldA = new THREE.Vector3()
 const _worldB = new THREE.Vector3()
+const _tmp = new THREE.Vector3()
 
 /** Stick joint (figure-group local) → world, for setBoneWorldAim. */
 function stickWorld(local: THREE.Vector3, space: THREE.Object3D | null, out: THREE.Vector3) {
@@ -61,117 +56,6 @@ function setBoneWorldAim(
   bone.updateWorldMatrix(false, false)
 }
 
-/** Aim a bone so its rest axis points at a world-space target (links mid-joints to stick). */
-function aimBoneAtWorld(
-  bone: THREE.Bone,
-  bindQ: THREE.Quaternion,
-  restLocal: THREE.Vector3,
-  targetWorld: THREE.Vector3,
-  weight: number
-) {
-  bone.getWorldPosition(_rootPos)
-  _toTarget.copy(targetWorld).sub(_rootPos)
-  if (_toTarget.lengthSq() < 1e-10) return false
-  setBoneWorldAim(bone, bindQ, restLocal, _toTarget.normalize(), weight)
-  return true
-}
-
-/**
- * How anatomical a stick shoulder→elbow→wrist triangle looks (0 = junk, 1 = fine).
- * Bad depth at swing start often puts the elbow inside-out; we then lean on hinge IK.
- */
-function armStickTrust(
-  shoulder: THREE.Vector3,
-  elbow: THREE.Vector3,
-  wrist: THREE.Vector3
-): number {
-  const upper = elbow.clone().sub(shoulder)
-  const lower = wrist.clone().sub(elbow)
-  const uLen = upper.length()
-  const lLen = lower.length()
-  if (uLen < 1e-4 || lLen < 1e-4) return 0
-  const reach = wrist.distanceTo(shoulder)
-  const maxReach = uLen + lLen
-  // Overstretched / collapsed segments → don't trust free chain.
-  let trust = 1
-  if (reach > maxReach * 1.12) trust *= 0.35
-  if (reach < Math.abs(uLen - lLen) + 0.02) trust *= 0.4
-  const ratio = uLen / lLen
-  if (ratio < 0.55 || ratio > 1.85) trust *= 0.45
-  upper.normalize()
-  lower.normalize()
-  const cos = upper.dot(lower)
-  // Elbow only folds one way; cos < 0 means hyperextended / inverted fold.
-  if (cos < -0.05) trust *= 0.2
-  else if (cos < 0.15) trust *= 0.55
-  return THREE.MathUtils.clamp(trust, 0, 1)
-}
-
-/**
- * Analytical two-bone IK. rootPos must be the live upper-bone world position.
- */
-function solveTwoBone(
-  upper: THREE.Bone,
-  lower: THREE.Bone,
-  bindU: THREE.Quaternion,
-  bindL: THREE.Quaternion,
-  restU: THREE.Vector3,
-  restL: THREE.Vector3,
-  rootPos: THREE.Vector3,
-  targetPos: THREE.Vector3,
-  len1: number,
-  len2: number,
-  hingeLocal: [number, number, number],
-  poleHint: THREE.Vector3 | null,
-  weight: number
-) {
-  const maxReach = len1 + len2 - 1e-4
-  const minReach = Math.abs(len1 - len2) + 1e-4
-  _toTarget.copy(targetPos).sub(rootPos)
-  let dist = _toTarget.length()
-  dist = Math.max(minReach, Math.min(maxReach, dist))
-  const dir = _toTarget.normalize()
-
-  const cosKnee = (len1 * len1 + len2 * len2 - dist * dist) / (2 * len1 * len2)
-  const kneeFlex = Math.PI - Math.acos(THREE.MathUtils.clamp(cosKnee, -1, 1))
-
-  if (poleHint) {
-    _pole.copy(poleHint).sub(rootPos)
-  } else {
-    upper.quaternion.copy(bindU)
-    upper.updateWorldMatrix(true, false)
-    upper.getWorldQuaternion(_bindW)
-    _hinge.set(hingeLocal[0], hingeLocal[1], hingeLocal[2]).applyQuaternion(_bindW).normalize()
-    _pole.copy(_hinge)
-  }
-  _tmp.copy(_pole).addScaledVector(dir, -_pole.dot(dir))
-  if (_tmp.lengthSq() < 1e-8) {
-    _tmp.set(0, 1, 0).addScaledVector(dir, -dir.y)
-    if (_tmp.lengthSq() < 1e-8) _tmp.set(1, 0, 0)
-  }
-  _tmp.normalize()
-
-  const cosHip = (len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist)
-  const hipOff = Math.acos(THREE.MathUtils.clamp(cosHip, -1, 1))
-  _axis.copy(dir).cross(_tmp).normalize()
-  if (_axis.lengthSq() < 1e-8) _axis.set(0, 0, 1)
-  _planar.copy(dir).applyAxisAngle(_axis, hipOff).normalize()
-
-  setBoneWorldAim(upper, bindU, restU, _planar, weight)
-
-  upper.updateWorldMatrix(true, false)
-  lower.updateWorldMatrix(true, false)
-  const kneePos = new THREE.Vector3()
-  kneePos.copy(rootPos).addScaledVector(_planar, len1)
-  const lowerDir = targetPos.clone().sub(kneePos)
-  if (lowerDir.lengthSq() > 1e-10) {
-    lowerDir.normalize()
-    setBoneWorldAim(lower, bindL, restL, lowerDir, weight)
-  }
-
-  void kneeFlex
-}
-
 function mid(pose: AlignedPose, a: string, b: string): THREE.Vector3 | null {
   const pa = pose.joints.get(a)
   const pb = pose.joints.get(b)
@@ -195,9 +79,10 @@ function aimSpine(
   if (dir.lengthSq() < 1e-10) return 0
   dir.normalize()
   let n = 0
+  // Stronger chest so crouch / reach-down shoulder lift follows the stick torso.
   for (const [boneName, w] of [
-    ['Spine', 0.9],
-    ['Chest', 0.4],
+    ['Spine', 1],
+    ['Chest', 0.85],
   ] as const) {
     const bone = bonesByName.get(boneName)
     const bq = bind.get(boneName)
@@ -260,6 +145,58 @@ function placePelvis(
 }
 
 /**
+ * Yaw the pelvis so the hip line follows the stick (natural coil / open hips).
+ * Pitch/roll stay on bind — spine IK carries bend.
+ */
+function yawPelvisToStick(
+  bonesByName: Map<string, THREE.Bone>,
+  bind: Map<string, THREE.Quaternion>,
+  pose: AlignedPose,
+  space: THREE.Object3D | null
+): boolean {
+  const hips = bonesByName.get('Hips')
+  const bindQ = bind.get('Hips')
+  const lUp = bonesByName.get('LeftUpperLeg')
+  const rUp = bonesByName.get('RightUpperLeg')
+  const stickL = pose.joints.get('LEFT_HIP')
+  const stickR = pose.joints.get('RIGHT_HIP')
+  if (!hips || !bindQ || !lUp || !rUp || !stickL || !stickR) return false
+
+  hips.quaternion.copy(bindQ)
+  hips.updateMatrix()
+  hips.updateWorldMatrix(true, true)
+
+  stickWorld(stickL, space, _worldA)
+  stickWorld(stickR, space, _worldB)
+  _toTarget.copy(_worldB).sub(_worldA)
+  _toTarget.y = 0
+  if (_toTarget.lengthSq() < 1e-10) return false
+  _toTarget.normalize()
+
+  boneInSpace(lUp, space, _midA)
+  boneInSpace(rUp, space, _midB)
+  _restW.copy(_midB).sub(_midA)
+  _restW.y = 0
+  if (_restW.lengthSq() < 1e-10) return false
+  _restW.normalize()
+
+  const ang = Math.atan2(_toTarget.x, _toTarget.z) - Math.atan2(_restW.x, _restW.z)
+  if (!Number.isFinite(ang) || Math.abs(ang) < 1e-4) return false
+
+  const parent = hips.parent as THREE.Object3D | null
+  if (parent) parent.getWorldQuaternion(_parentQ)
+  else _parentQ.identity()
+  hips.getWorldQuaternion(_boneW)
+  _delta.setFromAxisAngle(_tmp.set(0, 1, 0).applyQuaternion(_parentQ).normalize(), ang)
+  const aimedWorld = _delta.clone().multiply(_boneW)
+  _parentInv.copy(_parentQ).invert()
+  hips.quaternion.copy(_parentInv.clone().multiply(aimedWorld))
+  hips.updateMatrix()
+  hips.updateWorldMatrix(true, true)
+  return true
+}
+
+/**
  * After leg IK, translate Hips so the lowest foot bone sits on the sole plane
  * (anti-sink / anti-float). Axes match world while meshFlip is identity.
  */
@@ -285,10 +222,10 @@ function plantFeetToGround(
   if (!Number.isFinite(minY)) return false
 
   const deltaY = soleY - minY
-  // Ignore sub-centimetre jitter; allow small float for toe-off.
-  if (Math.abs(deltaY) < 0.012) return false
-  // Cap so a bad IK frame cannot launch the character.
-  const dy = THREE.MathUtils.clamp(deltaY, -0.12, 0.18)
+  // Stick is already sole-fitted; only correct obvious float/sink so we don't
+  // drag the mesh off the debug dots / shove thighs into a chair sit.
+  if (Math.abs(deltaY) < 0.055) return false
+  const dy = THREE.MathUtils.clamp(deltaY, -0.04, 0.05)
 
   hips.getWorldPosition(_hipsW)
   _hipsW.y += dy
@@ -344,6 +281,7 @@ export function applyIkRetarget(
   const positions = bindPos ?? new Map<string, THREE.Vector3>()
   const placed = placePelvis(bonesByName, positions, pose, spaceRoot)
   let aimed = placed ? 1 : 0
+  if (yawPelvisToStick(bonesByName, bind, pose, spaceRoot)) aimed++
 
   // Limb aims use WORLD dirs (setBoneWorldAim). Stick joints are figure-local —
   // convert every target through space.localToWorld so FACE_CAM yaw cannot shear IK.
@@ -382,26 +320,41 @@ export function applyIkRetarget(
     const bindL = bind.get(leg.lower)
     const restU = restDirs.get(leg.upper)
     const restL = restDirs.get(leg.lower)
+    const hip = pose.joints.get(`${leg.side}_HIP`)
     const ankle = pose.joints.get(`${leg.side}_ANKLE`)
     const knee = pose.joints.get(`${leg.side}_KNEE`)
-    if (!upper || !lower || !bindU || !bindL || !restU || !restL || !ankle) continue
-    // Chain-link: thigh → knee dot, shin → ankle dot (avoids two-bone elbow/knee flips).
+    if (!upper || !lower || !bindU || !bindL || !restU || !restL || !hip) continue
+    // RuView/MiKaPo: aim by segment *direction* (parent→child MP), not MP joint
+    // positions — bone lengths stay on the character so elbows/knees don't chase dots.
     if (knee) {
+      stickWorld(hip, spaceRoot, _worldA)
       stickWorld(knee, spaceRoot, _worldB)
-      if (aimBoneAtWorld(upper, bindU, restU, _worldB, 1)) aimed++
+      const d = _worldB.sub(_worldA)
+      if (d.lengthSq() > 1e-10) {
+        setBoneWorldAim(upper, bindU, restU, d.normalize(), 1)
+        aimed++
+      }
       upper.updateWorldMatrix(true, true)
       lower.updateWorldMatrix(true, false)
     }
-    stickWorld(ankle, spaceRoot, _worldA)
-    if (aimBoneAtWorld(lower, bindL, restL, _worldA, 1)) aimed++
-    lower.updateWorldMatrix(true, false)
+    if (knee && ankle) {
+      stickWorld(knee, spaceRoot, _worldA)
+      stickWorld(ankle, spaceRoot, _worldB)
+      const d = _worldB.sub(_worldA)
+      if (d.lengthSq() > 1e-10) {
+        setBoneWorldAim(lower, bindL, restL, d.normalize(), 1)
+        aimed++
+      }
+      lower.updateWorldMatrix(true, false)
+    }
 
     const foot = bonesByName.get(leg.foot)
     const bindF = bind.get(leg.foot)
     const restF = restDirs.get(leg.foot)
     const tip =
       pose.joints.get(`${leg.side}_FOOT_INDEX`) ?? pose.joints.get(`${leg.side}_HEEL`)
-    if (foot && bindF && restF && tip) {
+    if (foot && bindF && restF && ankle && tip) {
+      stickWorld(ankle, spaceRoot, _worldA)
       stickWorld(tip, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
@@ -411,7 +364,8 @@ export function applyIkRetarget(
     }
   }
 
-  // Ground plant: after limb IK, nudge hips so the lowest foot sits on the sole plane.
+  // Soft ground plant only — stick was already sole-fitted; a hard plant drops the
+  // mesh under the dots (ankles/knees look high on the stick).
   if (plantFeetToGround(bonesByName, spaceRoot, calib.soleY ?? 0)) aimed++
 
   const arms: Array<{
@@ -419,22 +373,9 @@ export function applyIkRetarget(
     upper: string
     lower: string
     hand: string
-    hinge: [number, number, number]
   }> = [
-    {
-      side: 'LEFT',
-      upper: 'LeftUpperArm',
-      lower: 'LeftLowerArm',
-      hand: 'LeftHand',
-      hinge: [0, 0, -1],
-    },
-    {
-      side: 'RIGHT',
-      upper: 'RightUpperArm',
-      lower: 'RightLowerArm',
-      hand: 'RightHand',
-      hinge: [0, 0, 1],
-    },
+    { side: 'LEFT', upper: 'LeftUpperArm', lower: 'LeftLowerArm', hand: 'LeftHand' },
+    { side: 'RIGHT', upper: 'RightUpperArm', lower: 'RightLowerArm', hand: 'RightHand' },
   ]
 
   for (const arm of arms) {
@@ -444,48 +385,41 @@ export function applyIkRetarget(
     const bindL = bind.get(arm.lower)
     const restU = restDirs.get(arm.upper)
     const restL = restDirs.get(arm.lower)
+    const shoulder = pose.joints.get(`${arm.side}_SHOULDER`)
     const wrist = pose.joints.get(`${arm.side}_WRIST`)
     const elbow = pose.joints.get(`${arm.side}_ELBOW`)
-    const shoulder = pose.joints.get(`${arm.side}_SHOULDER`)
-    if (!upper || !lower || !bindU || !bindL || !restU || !restL || !wrist) continue
-    upper.updateWorldMatrix(true, false)
-    upper.getWorldPosition(_rootPos)
-    stickWorld(wrist, spaceRoot, _worldA)
-
-    // Strict anatomical arms: hinged two-bone to the wrist. Free chain-aim at a
-    // noisy early elbow is what contorts then "morphs" as depth improves.
-    const trust =
-      shoulder && elbow ? armStickTrust(shoulder, elbow, wrist) : 0.4
-    const elbowW =
-      elbow && trust >= 0.55 ? stickWorld(elbow, spaceRoot, _worldB.clone()) : null
-    const w = THREE.MathUtils.clamp(0.55 + 0.45 * trust, 0.55, 1)
-    solveTwoBone(
-      upper,
-      lower,
-      bindU,
-      bindL,
-      restU,
-      restL,
-      _rootPos.clone(),
-      _worldA.clone(),
-      calib.upperArmLen,
-      calib.forearmLen,
-      arm.hinge,
-      elbowW,
-      w
-    )
-    aimed += 2
-    upper.updateWorldMatrix(true, true)
-    lower.updateWorldMatrix(true, false)
+    if (!upper || !lower || !bindU || !bindL || !restU || !restL || !shoulder) continue
+    if (elbow) {
+      stickWorld(shoulder, spaceRoot, _worldA)
+      stickWorld(elbow, spaceRoot, _worldB)
+      const d = _worldB.sub(_worldA)
+      if (d.lengthSq() > 1e-10) {
+        setBoneWorldAim(upper, bindU, restU, d.normalize(), 1)
+        aimed++
+      }
+      upper.updateWorldMatrix(true, true)
+      lower.updateWorldMatrix(true, false)
+    }
+    if (elbow && wrist) {
+      stickWorld(elbow, spaceRoot, _worldA)
+      stickWorld(wrist, spaceRoot, _worldB)
+      const d = _worldB.sub(_worldA)
+      if (d.lengthSq() > 1e-10) {
+        setBoneWorldAim(lower, bindL, restL, d.normalize(), 1)
+        aimed++
+      }
+      lower.updateWorldMatrix(true, false)
+    }
 
     const hand = bonesByName.get(arm.hand)
     const bindH = bind.get(arm.hand)
     const restH = restDirs.get(arm.hand)
-    if (hand && bindH && restH) {
-      lower.getWorldPosition(_midA)
-      const d = _worldA.clone().sub(_midA)
+    if (hand && bindH && restH && elbow && wrist) {
+      stickWorld(elbow, spaceRoot, _worldA)
+      stickWorld(wrist, spaceRoot, _worldB)
+      const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(hand, bindH, restH, d.normalize(), 0.35 * w)
+        setBoneWorldAim(hand, bindH, restH, d.normalize(), 0.45)
         aimed++
       }
     }
@@ -534,4 +468,76 @@ export function applyIkRetarget(
   }
 
   return aimed
+}
+
+/** MediaPipe joint name → v13 bone whose pivot is that joint. */
+const STICK_BONE_JOINTS: Array<[string, string]> = [
+  ['NOSE', 'Head'],
+  ['LEFT_SHOULDER', 'LeftUpperArm'],
+  ['RIGHT_SHOULDER', 'RightUpperArm'],
+  ['LEFT_ELBOW', 'LeftLowerArm'],
+  ['RIGHT_ELBOW', 'RightLowerArm'],
+  ['LEFT_WRIST', 'LeftHand'],
+  ['RIGHT_WRIST', 'RightHand'],
+  ['LEFT_HIP', 'LeftUpperLeg'],
+  ['RIGHT_HIP', 'RightUpperLeg'],
+  ['LEFT_KNEE', 'LeftLowerLeg'],
+  ['RIGHT_KNEE', 'RightLowerLeg'],
+  ['LEFT_ANKLE', 'LeftFoot'],
+  ['RIGHT_ANKLE', 'RightFoot'],
+  ['LEFT_FOOT_INDEX', 'LeftFoot'],
+  ['RIGHT_FOOT_INDEX', 'RightFoot'],
+  ['LEFT_HEEL', 'LeftFoot'],
+  ['RIGHT_HEEL', 'RightFoot'],
+]
+
+/**
+ * Debug stick from the posed skeleton (figure-local). Working MediaPipe→character
+ * pipelines drive by directions then show the character's joints — not raw MP dots —
+ * so shoulders/elbows stay tethered through the swing.
+ */
+export function sampleStickFromBones(
+  bonesByName: Map<string, THREE.Bone>,
+  space: THREE.Object3D | null,
+  base?: AlignedPose | null
+): AlignedPose {
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [joint, boneName] of STICK_BONE_JOINTS) {
+    const bone = bonesByName.get(boneName)
+    if (!bone) continue
+    boneInSpace(bone, space, _tmp)
+    // Toe/heel: nudge along foot rest forward when we only have the ankle bone.
+    if (joint.endsWith('FOOT_INDEX') || joint.endsWith('HEEL')) {
+      const ankle = joints.get(`${joint.startsWith('LEFT') ? 'LEFT' : 'RIGHT'}_ANKLE`)
+      if (ankle) {
+        const along = _tmp.clone().sub(ankle)
+        if (along.lengthSq() < 1e-8) {
+          along.set(0, 0, joint.endsWith('HEEL') ? -0.08 : 0.12)
+        } else {
+          along.normalize().multiplyScalar(joint.endsWith('HEEL') ? 0.06 : 0.1)
+        }
+        joints.set(joint, ankle.clone().add(along))
+        continue
+      }
+    }
+    joints.set(joint, _tmp.clone())
+  }
+
+  const hipL = joints.get('LEFT_HIP')
+  const hipR = joints.get('RIGHT_HIP')
+  const sole =
+    joints.get('LEFT_HEEL')?.y ??
+    joints.get('LEFT_ANKLE')?.y ??
+    joints.get('RIGHT_ANKLE')?.y ??
+    0
+  const hipHeight =
+    hipL && hipR ? 0.5 * (hipL.y + hipR.y) - sole : base?.hipHeight ?? 0.9
+
+  return {
+    joints,
+    hipHeight,
+    standHipHeight: base?.standHipHeight ?? hipHeight,
+    fromWorld: base?.fromWorld ?? false,
+    scale: base?.scale ?? 1,
+  }
 }

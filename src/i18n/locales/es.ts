@@ -780,6 +780,8 @@ export const es = {
     smart3dProMissing: "Aún no hay referencia de Forma ideal para este golpe.",
     smart3dLimited3d:
       "Profundidad limitada — este análisis solo tiene pose en imagen (sin landmarks world). La figura sigue tu golpe. Vuelve a analizar tras el deploy de Modal con world para profundidad completa.",
+    smart3dMotionPrimitive: "Primitivo de movimiento",
+    smart3dMotionPrimitiveHint: "Cuerpo en cápsulas desde tus landmarks — la verdad del swing bajo el GLB.",
     jointAngleTitle: "Ángulo de {{joint}}",
     contactPhase: "Fase de contacto",
     view3d: "Vista 3D",

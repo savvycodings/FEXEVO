@@ -24,10 +24,11 @@ import {
   type StrokeWindow,
 } from './smart3dBones'
 import { formatBiomechQa, measureBiomech } from './smart3dBiomechMetrics'
-import { applyIkRetarget } from './smart3dIk'
+import { applyIkRetarget, sampleStickFromBones } from './smart3dIk'
 import { Smart3DDebugStick } from './smart3dDebugStick'
 import {
-  alignPoseFrame,
+  alignPoseFrameHybrid,
+  estimateClipAlignScale,
   flipAlignedPoseY180,
   lerpAlignedPose,
   type AlignedPose,
@@ -241,6 +242,11 @@ function Figure({
     }
     return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib, baseScale, basePos }
   }, [gltf, ghost, silver])
+  /** One scale for the swing so crouch/depth doesn't re-inflate the stick. */
+  const clipAlignScale = useMemo(() => {
+    if (!poseFrames?.length) return null
+    return estimateClipAlignScale(poseFrames, prepared.calib, true)
+  }, [poseFrames, prepared.calib])
   const livePoseAvailable = useRef(false)
   const marker = useRef<THREE.Group>(null)
   const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
@@ -332,25 +338,25 @@ function Figure({
     if (poseFrames?.length) {
       const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
       if (pair) {
-        const a = alignPoseFrame(pair.a, {
+        const a = alignPoseFrameHybrid(pair.a, {
           figureH: FIGURE_H,
           calib,
           mirrorXZ: false,
-          preferImage: true,
+          lockedScale: clipAlignScale ?? undefined,
         })
-        const b = alignPoseFrame(pair.b, {
+        const b = alignPoseFrameHybrid(pair.b, {
           figureH: FIGURE_H,
           calib,
           mirrorXZ: false,
-          preferImage: true,
+          lockedScale: clipAlignScale ?? undefined,
         })
         if (a && b) aligned = lerpAlignedPose(a, b, pair.alpha)
         else aligned = a ?? b
+        // Shared with Ideal: hybrid remaps world legs into the image frame first, so
+        // this flip never has to be skipped (skipping broke legs backward vs torso).
         if (aligned) aligned = flipAlignedPoseY180(aligned)
       }
     }
-    // Stick overlay (QA) — same flipped pose the mesh IK / biomech use.
-    stickPoseRef.current = showDebugStick ? aligned : null
 
     g.position.set(x, 0, 0)
     g.rotation.set(0, FACE_CAM + view.current.shown, 0)
@@ -359,32 +365,18 @@ function Figure({
     livePoseAvailable.current = false
     let aimed = 0
     /**
-     * Drive order — stick first so mesh joints lock to the overlay dots:
-     * 1) Stick IK: pelvis → spine → legs/feet → arms/hands → neck/head
-     *    (ankles/wrists/nose targets from the same AlignedPose the debug stick draws).
-     * 2) Hinge boneTrack only when MediaPipe frames are missing.
-     * 3) Torso yaw from coarse track as last resort.
+     * Drive like RuView / MiKaPo / PoseSense:
+     * 1) Pelvis + segment *directions* from MediaPipe (rig keeps bone lengths).
+     * 2) Debug stick sampled from posed bones so dots stay tethered to the mesh.
+     * 3) Hinge boneTrack only when MediaPipe frames are missing.
      */
     if (aligned) {
       try {
         resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
-        // Grow mesh to stick torso (hip→nose). Stick is a sibling of root, so only the
-        // skinned figure scales — dots stay put and the body fills them.
-        const stickNose = aligned.joints.get('NOSE')
-        const stickHipL = aligned.joints.get('LEFT_HIP')
-        const stickHipR = aligned.joints.get('RIGHT_HIP')
-        if (stickNose && stickHipL && stickHipR) {
-          const stickTorso = Math.max(0.15, stickNose.y - 0.5 * (stickHipL.y + stickHipR.y))
-          const meshTorso = Math.max(0.15, calib.headY - calib.hipMid.y)
-          // 1.08: Head bone ≈ skull base; nudge so the nose dot sits mid-head, not above hair.
-          const target = THREE.MathUtils.clamp((stickTorso / meshTorso) * 1.08, 1, 1.32)
-          meshFill.current += (target - meshFill.current) * Math.min(1, delta * 8)
-        }
-        const fill = meshFill.current
-        prepared.root.scale.setScalar(prepared.baseScale * fill)
-        prepared.root.position.copy(prepared.basePos).multiplyScalar(fill)
-        // Solve IK in bind space (yaw 0) so stick locals match bone aims, then face camera.
-        // Yawing first made setBoneWorldAim treat local stick dirs as world → sockets fly off.
+        meshFill.current = 1
+        prepared.root.scale.setScalar(prepared.baseScale)
+        prepared.root.position.copy(prepared.basePos)
+        // Solve at yaw 0 so figure-local MP dirs match world during aim.
         g.rotation.set(0, 0, 0)
         g.position.set(x, 0, 0)
         g.updateWorldMatrix(true, true)
@@ -399,6 +391,13 @@ function Figure({
         )
         livePoseAvailable.current = aimed > 0
         softenBones(delta, t)
+        // Tether overlay to the character after smoothing (not raw MP positions).
+        if (showDebugStick) {
+          g.updateWorldMatrix(true, true)
+          stickPoseRef.current = sampleStickFromBones(prepared.bonesByName, g, aligned)
+        } else {
+          stickPoseRef.current = null
+        }
         g.rotation.set(0, FACE_CAM + view.current.shown, 0)
         g.position.set(x, 0, 0)
         commitSkinnedPose()
@@ -421,7 +420,10 @@ function Figure({
       } catch (e) {
         if (__DEV__) console.warn('[smart3d] stick IK frame failed', e)
         livePoseAvailable.current = false
+        stickPoseRef.current = null
       }
+    } else {
+      stickPoseRef.current = null
     }
 
     if (boneTrack && sample) {

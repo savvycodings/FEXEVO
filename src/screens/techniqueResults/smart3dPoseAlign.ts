@@ -115,6 +115,11 @@ export type AlignOpts = {
    * Prefer image landmarks for mesh IK (default true). World is fallback only.
    */
   preferImage?: boolean
+  /**
+   * Clip-locked uniform scale (rig meters / MP units). When set, crouch/lean no longer
+   * re-inflate the stick — hips can drop; only feet stay planted.
+   */
+  lockedScale?: number
 }
 
 const FOOT_JOINTS = [
@@ -185,47 +190,37 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
   if (footN === 0 && anL && anR) mpFloorY = 0.5 * (anL.y + anR.y)
   const mpHipH = Math.max(0.15, aHipMid.y - mpFloorY)
 
+  // Scale: prefer clip-locked (stable through crouch/depth). Else shoulder span
+  // (less crouch-sensitive than hip→floor). Last resort: per-frame hip height.
   const targetHipH = calib?.hipHeight ?? figureH * 0.52
   const targetSoleY = calib?.soleY ?? 0
-  const targetHeadY = calib?.headY ?? figureH * 0.95
-  const scale = targetHipH / mpHipH
-
-  let limbScale = scale
-  if (calib && anL && anR) {
-    const knL = aligned.get('LEFT_KNEE')
-    const knR = aligned.get('RIGHT_KNEE')
-    if (knL && knR) {
-      const mpThigh = 0.5 * (aHipL.distanceTo(knL) + aHipR.distanceTo(knR))
-      const mpShin = 0.5 * (knL.distanceTo(anL) + knR.distanceTo(anR))
-      const mpLeg = Math.max(1e-3, mpThigh + mpShin)
-      const rigLeg = calib.thighLen + calib.shinLen
-      limbScale = 0.5 * scale + 0.5 * (rigLeg / mpLeg)
-    }
-  }
-
-  // Prefer head height so the stick skull sits inside the mesh head (not floating above).
-  const aNose = aligned.get('NOSE')
-  if (aNose) {
-    const mpHeadH = Math.max(0.2, aNose.y - mpFloorY)
-    const targetHeadH = Math.max(0.2, targetHeadY - targetSoleY)
-    const headScale = targetHeadH / mpHeadH
-    // Head-weighted: hip-only left the stick short; head-only can overshoot — bias head.
-    limbScale = 0.35 * limbScale + 0.65 * headScale
-  }
+  const aShL = aligned.get('LEFT_SHOULDER')
+  const aShR = aligned.get('RIGHT_SHOULDER')
+  const mpShoulderW =
+    aShL && aShR ? Math.max(1e-3, aShL.distanceTo(aShR)) : Math.max(1e-3, mpHipH * 0.42)
+  const targetShoulderW = calib
+    ? Math.max(0.12, calib.bones.leftUpperArm.distanceTo(calib.bones.rightUpperArm))
+    : figureH * 0.22
+  const scale =
+    typeof options.lockedScale === 'number' && options.lockedScale > 1e-6
+      ? options.lockedScale
+      : calib
+        ? targetShoulderW / mpShoulderW
+        : targetHipH / mpHipH
 
   const out = new Map<string, THREE.Vector3>()
   for (const [name, v] of aligned) {
     out.set(
       name,
       new THREE.Vector3(
-        (v.x - aHipMid.x) * limbScale,
-        (v.y - mpFloorY) * limbScale + targetSoleY,
-        (v.z - aHipMid.z) * limbScale
+        (v.x - aHipMid.x) * scale,
+        (v.y - mpFloorY) * scale + targetSoleY,
+        (v.z - aHipMid.z) * scale
       )
     )
   }
 
-  // Keep the lowest foot marker on the sole plane (heels often sit below ankles).
+  // Plant lowest foot marker on the sole (heels often sit below ankles).
   let outFloor = Infinity
   for (const name of FOOT_JOINTS) {
     const p = out.get(name)
@@ -235,30 +230,10 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
     const lift = targetSoleY - outFloor
     if (Math.abs(lift) > 1e-5) {
       for (const p of out.values()) p.y += lift
-      outFloor = targetSoleY
     }
   }
 
-  // Final anatomical fit: feet on sole, nose on Head bone (mid-skull for the stick circle).
-  const outNose = out.get('NOSE')
-  const outHipL = out.get('LEFT_HIP')
-  const outHipR = out.get('RIGHT_HIP')
-  if (outNose && outHipL && outHipR && Number.isFinite(outFloor)) {
-    const span = outNose.y - outFloor
-    const targetSpan = Math.max(0.2, targetHeadY - targetSoleY)
-    if (span > 1e-3 && Math.abs(span - targetSpan) > 1e-3) {
-      const s = targetSpan / span
-      const hipX = 0.5 * (outHipL.x + outHipR.x)
-      const hipZ = 0.5 * (outHipL.z + outHipR.z)
-      for (const p of out.values()) {
-        p.y = (p.y - outFloor) * s + targetSoleY
-        p.x = hipX + (p.x - hipX) * s
-        p.z = hipZ + (p.z - hipZ) * s
-      }
-    }
-  }
-
-  // Shift mid-hip XZ onto the skeleton. With mesh Ry(180°), use flipped hip mid.
+  // Register mid-hip XZ onto the skeleton.
   if (calib) {
     const oL = out.get('LEFT_HIP')!
     const oR = out.get('RIGHT_HIP')!
@@ -282,8 +257,253 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
     hipHeight,
     standHipHeight: targetHipH,
     fromWorld,
-    scale: limbScale,
+    scale,
   }
+}
+
+/** Lower-body joints taken from world when hybrid-aligning (legs/crouch). */
+const WORLD_LEG_JOINTS = [
+  'LEFT_HIP',
+  'RIGHT_HIP',
+  'LEFT_KNEE',
+  'RIGHT_KNEE',
+  'LEFT_ANKLE',
+  'RIGHT_ANKLE',
+  'LEFT_HEEL',
+  'RIGHT_HEEL',
+  'LEFT_FOOT_INDEX',
+  'RIGHT_FOOT_INDEX',
+] as const
+
+type PoseBasis = {
+  mid: THREE.Vector3
+  right: THREE.Vector3
+  up: THREE.Vector3
+  fwd: THREE.Vector3
+}
+
+/** Hip/shoulder frame of an already-aligned stick (same space as joints). */
+function alignedPoseBasis(pose: AlignedPose): PoseBasis | null {
+  const l = pose.joints.get('LEFT_HIP')
+  const r = pose.joints.get('RIGHT_HIP')
+  const shL = pose.joints.get('LEFT_SHOULDER')
+  const shR = pose.joints.get('RIGHT_SHOULDER')
+  if (!l || !r || !shL || !shR) return null
+  const mid = l.clone().add(r).multiplyScalar(0.5)
+  const shMid = shL.clone().add(shR).multiplyScalar(0.5)
+  const right = r.clone().sub(l)
+  if (right.lengthSq() < 1e-10) return null
+  right.normalize()
+  const up = shMid.clone().sub(mid)
+  if (up.lengthSq() < 1e-10) up.set(0, 1, 0)
+  else up.normalize()
+  const fwd = right.clone().cross(up)
+  if (fwd.lengthSq() < 1e-10) fwd.set(0, 0, 1)
+  else fwd.normalize()
+  up.copy(fwd).cross(right).normalize()
+  right.copy(up).cross(fwd).normalize()
+  return { mid, right, up, fwd }
+}
+
+/** Map a world-frame offset into the image stick frame (keeps facing; no L/R rename). */
+function mapOffsetBetweenBases(
+  rel: THREE.Vector3,
+  from: PoseBasis,
+  to: PoseBasis,
+  out: THREE.Vector3,
+  flipFwd = false
+) {
+  const lx = rel.dot(from.right)
+  const ly = rel.dot(from.up)
+  const lz = rel.dot(from.fwd) * (flipFwd ? -1 : 1)
+  return out
+    .copy(to.right)
+    .multiplyScalar(lx)
+    .addScaledVector(to.up, ly)
+    .addScaledVector(to.fwd, lz)
+}
+
+/** Signed knee placement along stick forward (image silhouette is the facing oracle). */
+function kneeFwdAmount(pose: AlignedPose, basis: PoseBasis): number | null {
+  const kL = pose.joints.get('LEFT_KNEE')
+  const kR = pose.joints.get('RIGHT_KNEE')
+  if (!kL || !kR) return null
+  const kneeMid = kL.clone().add(kR).multiplyScalar(0.5)
+  return kneeMid.sub(basis.mid).dot(basis.fwd)
+}
+
+/**
+ * Image arms/torso + world leg shape remapped into the *image* facing frame.
+ * If remapped knees land behind the torso (world forward often opposite image),
+ * flip only the front/back axis — never rename L/R joints.
+ */
+export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number = {}): AlignedPose | null {
+  const options: AlignOpts = typeof opts === 'number' ? { figureH: opts } : { ...opts }
+  const image = alignPoseFrame(row, { ...options, preferImage: true })
+  if (!image) return null
+  const world = alignPoseFrame(row, { ...options, preferImage: false })
+  if (!world?.fromWorld) return image
+
+  const imgBasis = alignedPoseBasis(image)
+  const wrBasis = alignedPoseBasis(world)
+  if (!imgBasis || !wrBasis) return image
+
+  // Image knees are the facing oracle. World→image remaps consistently landed legs
+  // *behind* the chest (worldToChar mirrors facing); always flip the forward axis
+  // when transferring, then re-check against image knees.
+  const imgKneeFwd = kneeFwdAmount(image, imgBasis)
+
+  const legSet = new Set<string>(WORLD_LEG_JOINTS)
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [name, v] of image.joints) {
+    if (legSet.has(name)) continue
+    joints.set(name, v.clone())
+  }
+
+  const tmp = new THREE.Vector3()
+  let legsTaken = 0
+  for (const name of WORLD_LEG_JOINTS) {
+    const w = world.joints.get(name)
+    if (!w) continue
+    const rel = tmp.copy(w).sub(wrBasis.mid)
+    const mapped = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
+    joints.set(name, imgBasis.mid.clone().add(mapped))
+    legsTaken++
+  }
+  if (legsTaken < 4) return image
+
+  // Safety: if knees still disagree with image front, reflect again through coronal plane.
+  const kL = joints.get('LEFT_KNEE')
+  const kR = joints.get('RIGHT_KNEE')
+  if (kL && kR && imgKneeFwd != null) {
+    const mappedKneeFwd = kL.clone().add(kR).multiplyScalar(0.5).sub(imgBasis.mid).dot(imgBasis.fwd)
+    if (mappedKneeFwd * imgKneeFwd < 0) {
+      for (const name of WORLD_LEG_JOINTS) {
+        const p = joints.get(name)
+        if (!p) continue
+        const rel = tmp.copy(p).sub(imgBasis.mid)
+        const lx = rel.dot(imgBasis.right)
+        const ly = rel.dot(imgBasis.up)
+        const lz = -rel.dot(imgBasis.fwd)
+        p.copy(imgBasis.mid)
+          .addScaledVector(imgBasis.right, lx)
+          .addScaledVector(imgBasis.up, ly)
+          .addScaledVector(imgBasis.fwd, lz)
+      }
+    }
+  }
+
+  // Drop the whole stick so rebuilt world legs sit on the sole (crouch), without
+  // changing facing — image upper rides down with the hips.
+  const targetSoleY = options.calib?.soleY ?? 0
+  let floorY = Infinity
+  for (const name of FOOT_JOINTS) {
+    const p = joints.get(name)
+    if (p) floorY = Math.min(floorY, p.y)
+  }
+  const anL = joints.get('LEFT_ANKLE')
+  const anR = joints.get('RIGHT_ANKLE')
+  if (!Number.isFinite(floorY) && anL && anR) floorY = 0.5 * (anL.y + anR.y)
+  if (Number.isFinite(floorY)) {
+    const lift = targetSoleY - floorY
+    if (Math.abs(lift) > 1e-5) {
+      for (const p of joints.values()) p.y += lift
+    }
+  }
+
+  const calib = options.calib ?? null
+  const mirrorXZ = options.mirrorXZ === true
+  if (calib) {
+    const oL = joints.get('LEFT_HIP')
+    const oR = joints.get('RIGHT_HIP')
+    if (oL && oR) {
+      const oMid = oL.clone().add(oR).multiplyScalar(0.5)
+      const tx = mirrorXZ ? -calib.hipMid.x : calib.hipMid.x
+      const tz = mirrorXZ ? -calib.hipMid.z : calib.hipMid.z
+      const dx = tx - oMid.x
+      const dz = tz - oMid.z
+      for (const p of joints.values()) {
+        p.x += dx
+        p.z += dz
+      }
+    }
+  }
+
+  const oL = joints.get('LEFT_HIP')
+  const oR = joints.get('RIGHT_HIP')
+  const hipHeight =
+    oL && oR ? 0.5 * (oL.y + oR.y) - targetSoleY : image.hipHeight
+
+  return {
+    joints,
+    hipHeight,
+    standHipHeight: image.standHipHeight,
+    fromWorld: false,
+    scale: image.scale,
+  }
+}
+
+/**
+ * Probe hip→floor height in the same local basis as alignPoseFrame (pre-scale).
+ * Used to lock scale from near-standing frames across a swing clip.
+ */
+export function measureMpHipHeight(row: PoseFrameRow, preferImage = true): number | null {
+  const raw = gatherRaw(row, preferImage)
+  if (!raw) return null
+  const { pts } = raw
+  const hipL = pts.get('LEFT_HIP')
+  const hipR = pts.get('RIGHT_HIP')
+  const shL = pts.get('LEFT_SHOULDER')
+  const shR = pts.get('RIGHT_SHOULDER')
+  if (!hipL || !hipR || !shL || !shR) return null
+
+  const hipMid = hipL.clone().add(hipR).multiplyScalar(0.5)
+  const shMid = shL.clone().add(shR).multiplyScalar(0.5)
+  _right.copy(hipR).sub(hipL).normalize()
+  _up.copy(shMid).sub(hipMid).normalize()
+  _fwd.copy(_right).cross(_up)
+  if (_fwd.lengthSq() < 1e-8) _fwd.set(0, 0, 1)
+  else _fwd.normalize()
+  _up.copy(_fwd).cross(_right).normalize()
+  _right.copy(_up).cross(_fwd).normalize()
+
+  let floorY = Infinity
+  let hipY = 0
+  let hipN = 0
+  for (const [name, p] of pts) {
+    const d = p.clone().sub(hipMid)
+    const y = d.dot(_up)
+    if (name === 'LEFT_HIP' || name === 'RIGHT_HIP') {
+      hipY += y
+      hipN++
+    }
+    if ((FOOT_JOINTS as readonly string[]).includes(name)) floorY = Math.min(floorY, y)
+  }
+  if (hipN < 2 || !Number.isFinite(floorY)) return null
+  return Math.max(0.15, hipY / hipN - floorY)
+}
+
+/**
+ * One scale for the whole swing: use a high-percentile hip height so crouch/lean
+ * frames don't inflate the stick when the player gets closer or folds down.
+ */
+export function estimateClipAlignScale(
+  frames: PoseFrameRow[],
+  calib: RigCalibration,
+  preferImage = true
+): number | null {
+  if (!frames.length) return null
+  const heights: number[] = []
+  const step = Math.max(1, Math.floor(frames.length / 48))
+  for (let i = 0; i < frames.length; i += step) {
+    const h = measureMpHipHeight(frames[i]!, preferImage)
+    if (h != null) heights.push(h)
+  }
+  if (!heights.length) return null
+  heights.sort((a, b) => a - b)
+  const idx = Math.min(heights.length - 1, Math.floor(heights.length * 0.85))
+  const refHip = heights[idx]!
+  return calib.hipHeight / Math.max(0.15, refHip)
 }
 
 export function alignedDir(pose: AlignedPose, a: string, b: string): THREE.Vector3 | null {
@@ -312,6 +532,152 @@ export function flipAlignedPoseY180(pose: AlignedPose): AlignedPose {
     joints.set(name, new THREE.Vector3(-v.x, v.y, -v.z))
   }
   return { ...pose, joints }
+}
+
+function dirOrNull(from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 | null {
+  out.copy(to).sub(from)
+  if (out.lengthSq() < 1e-10) return null
+  return out.normalize()
+}
+
+/**
+ * Directions from MediaPipe, lengths from the character.
+ * Rebuilds stick/IK joint positions so chain-aim places mesh elbows/knees/wrists
+ * on the dots (raw MP limb lengths otherwise overshoot the rig).
+ */
+export function fitAlignedPoseToRig(pose: AlignedPose, calib: RigCalibration): AlignedPose {
+  const src = pose.joints
+  const out = new Map<string, THREE.Vector3>()
+  for (const [name, v] of src) out.set(name, v.clone())
+
+  const hipL0 = src.get('LEFT_HIP')
+  const hipR0 = src.get('RIGHT_HIP')
+  if (!hipL0 || !hipR0) return { ...pose, joints: out }
+
+  const hipMid = hipL0.clone().add(hipR0).multiplyScalar(0.5)
+  const hipWidth = Math.max(0.08, calib.bones.leftUpperLeg.distanceTo(calib.bones.rightUpperLeg))
+  const hipAxis = dirOrNull(hipL0, hipR0, _tmp)
+  if (hipAxis) {
+    out.set('LEFT_HIP', hipMid.clone().addScaledVector(hipAxis, -0.5 * hipWidth))
+    out.set('RIGHT_HIP', hipMid.clone().addScaledVector(hipAxis, 0.5 * hipWidth))
+  }
+  const hipL = out.get('LEFT_HIP')!
+  const hipR = out.get('RIGHT_HIP')!
+
+  const shL0 = src.get('LEFT_SHOULDER')
+  const shR0 = src.get('RIGHT_SHOULDER')
+  const shMid0 =
+    shL0 && shR0 ? shL0.clone().add(shR0).multiplyScalar(0.5) : null
+  const shoulderMidBind = calib.bones.leftUpperArm.clone().add(calib.bones.rightUpperArm).multiplyScalar(0.5)
+  const spineLen = Math.max(0.15, shoulderMidBind.distanceTo(calib.hipMid))
+  const shoulderWidth = Math.max(0.12, calib.bones.leftUpperArm.distanceTo(calib.bones.rightUpperArm))
+
+  let shL = out.get('LEFT_SHOULDER')
+  let shR = out.get('RIGHT_SHOULDER')
+  if (shMid0) {
+    const spineDir = dirOrNull(hipMid, shMid0, _up) ?? _up.set(0, 1, 0)
+    const shMid = hipMid.clone().addScaledVector(spineDir, spineLen)
+    const shAxis =
+      shL0 && shR0 ? dirOrNull(shL0, shR0, _right) : dirOrNull(hipL, hipR, _right)
+    if (shAxis) {
+      shL = shMid.clone().addScaledVector(shAxis, -0.5 * shoulderWidth)
+      shR = shMid.clone().addScaledVector(shAxis, 0.5 * shoulderWidth)
+      out.set('LEFT_SHOULDER', shL)
+      out.set('RIGHT_SHOULDER', shR)
+    }
+  }
+
+  const placeChain = (
+    side: 'LEFT' | 'RIGHT',
+    root: THREE.Vector3 | undefined,
+    midName: string,
+    endName: string,
+    midLen: number,
+    endLen: number
+  ) => {
+    if (!root) return
+    const mid0 = src.get(midName)
+    const end0 = src.get(endName)
+    if (!mid0) return
+    const midDir = dirOrNull(root, mid0, _fwd)
+    if (!midDir) return
+    const mid = root.clone().addScaledVector(midDir, midLen)
+    out.set(midName, mid)
+    if (!end0) return
+    const endDir = dirOrNull(mid0, end0, _tmp) ?? dirOrNull(mid, end0, _tmp)
+    if (!endDir) return
+    out.set(endName, mid.clone().addScaledVector(endDir, endLen))
+  }
+
+  placeChain('LEFT', hipL, 'LEFT_KNEE', 'LEFT_ANKLE', calib.thighLen, calib.shinLen)
+  placeChain('RIGHT', hipR, 'RIGHT_KNEE', 'RIGHT_ANKLE', calib.thighLen, calib.shinLen)
+  placeChain('LEFT', shL, 'LEFT_ELBOW', 'LEFT_WRIST', calib.upperArmLen, calib.forearmLen)
+  placeChain('RIGHT', shR, 'RIGHT_ELBOW', 'RIGHT_WRIST', calib.upperArmLen, calib.forearmLen)
+
+  // Feet: keep MP toe/heel direction, short rig foot length from ankle→foot bone.
+  const footLenL = Math.max(0.06, calib.bones.leftFoot.distanceTo(calib.bones.leftLowerLeg) * 0.45)
+  const footLenR = Math.max(0.06, calib.bones.rightFoot.distanceTo(calib.bones.rightLowerLeg) * 0.45)
+  for (const [side, ankleName, footLen] of [
+    ['LEFT', 'LEFT_ANKLE', footLenL],
+    ['RIGHT', 'RIGHT_ANKLE', footLenR],
+  ] as const) {
+    const ankle = out.get(ankleName)
+    if (!ankle) continue
+    for (const tipName of [`${side}_FOOT_INDEX`, `${side}_HEEL`] as const) {
+      const tip0 = src.get(tipName)
+      if (!tip0) continue
+      const d = dirOrNull(src.get(ankleName) ?? ankle, tip0, _tmp)
+      if (!d) continue
+      out.set(tipName, ankle.clone().addScaledVector(d, tipName.endsWith('HEEL') ? footLen * 0.55 : footLen))
+    }
+  }
+
+  // Head: MP nose direction from shoulder mid, distance to bind head height.
+  const nose0 = src.get('NOSE')
+  if (nose0 && shL && shR) {
+    const shMid = shL.clone().add(shR).multiplyScalar(0.5)
+    const headLen = Math.max(0.08, calib.headY - shoulderMidBind.y)
+    const d = dirOrNull(shMid0 ?? shMid, nose0, _tmp) ?? _tmp.set(0, 1, 0)
+    out.set('NOSE', shMid.clone().addScaledVector(d, headLen))
+  }
+
+  // Re-plant so fitted heels/toes sit on the sole (lengths changed limb reach).
+  let floorY = Infinity
+  for (const name of FOOT_JOINTS) {
+    const p = out.get(name)
+    if (p) floorY = Math.min(floorY, p.y)
+  }
+  if (Number.isFinite(floorY)) {
+    const lift = (calib.soleY ?? 0) - floorY
+    if (Math.abs(lift) > 1e-5) {
+      for (const p of out.values()) p.y += lift
+    }
+  }
+
+  // Keep mid-hip XZ on the skeleton after length fit / plant.
+  {
+    const oL = out.get('LEFT_HIP')!
+    const oR = out.get('RIGHT_HIP')!
+    const oMid = oL.clone().add(oR).multiplyScalar(0.5)
+    const dx = calib.hipMid.x - oMid.x
+    const dz = calib.hipMid.z - oMid.z
+    if (Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6) {
+      for (const p of out.values()) {
+        p.x += dx
+        p.z += dz
+      }
+    }
+  }
+
+  const oL = out.get('LEFT_HIP')!
+  const oR = out.get('RIGHT_HIP')!
+  const hipHeight = 0.5 * (oL.y + oR.y) - (calib.soleY ?? 0)
+  return {
+    ...pose,
+    joints: out,
+    hipHeight,
+    standHipHeight: calib.hipHeight,
+  }
 }
 
 /**

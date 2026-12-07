@@ -89,8 +89,15 @@ function len(v: [number, number, number]) {
   return Math.hypot(v[0], v[1], v[2]) || 1e-6
 }
 
+/** Athletic crouch ceiling — foreshortened image thighs must not chair-fold the hinge. */
+const IMAGE_HIP_FLEX_CAP = 60 * DEG
+
 /** Thigh pitch from straight −Y (standing). Uses sagittal preference (Y/Z). */
-function hipFlexFromSegment(hip: [number, number, number], kn: [number, number, number]): number {
+function hipFlexFromSegment(
+  hip: [number, number, number],
+  kn: [number, number, number],
+  maxRad = V13_STRESS_DEG.hip * DEG
+): number {
   const t = sub(kn, hip)
   const n = len(t)
   // Angle from −Y in the sagittal-ish plane (ignore lateral for hinge).
@@ -98,7 +105,7 @@ function hipFlexFromSegment(hip: [number, number, number], kn: [number, number, 
   const fromVert = Math.acos(clamp(-t[1] / n, -1, 1))
   // Prefer forward crouch pitch when present; else full 3D angle from vertical.
   const flex = Math.abs(pitch) > 0.08 ? Math.max(fromVert, Math.abs(pitch)) : fromVert
-  return clamp(flex, 0, V13_STRESS_DEG.hip * DEG)
+  return clamp(flex, 0, maxRad)
 }
 
 /** Forward torso fold: trunk pitch from +Y toward +Z. */
@@ -280,7 +287,8 @@ function jointsFromImage(l: Record<string, LandmarkPoint>): BioJoints | null {
     const dy = -(el.y - sh.y)
     return clamp(Math.atan2(-dy, Math.abs(dx) + 1e-6), 0, V13_STRESS_DEG.shoulder * DEG)
   }
-  const hipImg = (hip: LandmarkPoint, kn: LandmarkPoint) => hipFlexFromSegment(pt(hip), pt(kn))
+  const hipImg = (hip: LandmarkPoint, kn: LandmarkPoint) =>
+    hipFlexFromSegment(pt(hip), pt(kn), IMAGE_HIP_FLEX_CAP)
 
   const sh = midImg(l.LEFT_SHOULDER, l.RIGHT_SHOULDER)
   const hip = midImg(l.LEFT_HIP, l.RIGHT_HIP)
@@ -326,8 +334,11 @@ function rootFromJoints(
   worldDrop: number | null
 ): MotionSample {
   const fromTrack = rootTrack ? sampleTrack(rootTrack, u) : { yaw: 0, tilt: 0, drop: 0 }
-  const flexDrop = crouchDropFromFlex(joints)
-  const drop = Math.max(fromTrack.drop * 0.35, worldDrop ?? 0, flexDrop)
+  // When world ankle drop is available, do not also stack image flexDrop (double-sit).
+  const drop =
+    worldDrop != null && worldDrop > 1e-4
+      ? clamp(Math.max(fromTrack.drop * 0.25, worldDrop), 0, 0.42)
+      : Math.max(fromTrack.drop * 0.35, crouchDropFromFlex(joints))
   return {
     yaw: fromTrack.yaw,
     // Forward crouch: tip whole figure with spine pitch (sagittal).

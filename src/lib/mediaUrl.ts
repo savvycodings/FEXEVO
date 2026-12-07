@@ -7,38 +7,62 @@ function withNgrokSkip(url: string): string {
   return `${url}${url.includes('?') ? '&' : '?'}ngrok-skip-browser-warning=69420`
 }
 
+function apiHost(): string {
+  return DOMAIN.replace(/\/+$/, '')
+}
+
 /**
- * Train / pro-library / hologram files live on the Railway volume. When the app API is tunneled
- * via ngrok to a laptop without that volume, fall back to the production host for those assets.
+ * Filmed / curated media (train clips, pro-library source). When the API is ngrok'd to a laptop
+ * without the Railway volume, fall back to production so Save & Track still plays.
  */
-function mediaHost(): string {
+function filmedMediaHost(): string {
   const explicit = (process.env.EXPO_PUBLIC_TRAIN_MEDIA_URL || process.env.EXPO_PUBLIC_MEDIA_BASE_URL || '')
     .trim()
     .replace(/\/+$/, '')
   if (explicit) return explicit
-  const api = DOMAIN.replace(/\/+$/, '')
+  const api = apiHost()
   if (/ngrok/i.test(api)) return 'https://bexevo-production.up.railway.app'
   return api
 }
 
 /** Student technique uploads are written on the API host (`/technique/upload` → disk there). */
 function techniqueVideoHost(): string {
-  return DOMAIN.replace(/\/+$/, '')
+  return apiHost()
 }
 
 /**
- * Resolve `/uploads/...` paths to absolute URLs for `<Image />`.
- * Hologram stills and orbit clips are served from the media host as well: behind the ngrok
- * tunnel `/uploads/technique-holograms/...` is a 404 while the Railway volume has the file.
- * A laptop that writes its own uploads sets EXPO_PUBLIC_MEDIA_BASE_URL instead.
+ * Seedance / hologram outputs are written on the API machine. Behind ngrok that is the laptop —
+ * rewriting these to Railway 404s ExoPlayer (InvalidResponseCodeException).
+ * Optional EXPO_PUBLIC_MEDIA_BASE_URL overrides (same as filmed when set).
+ */
+function generatedMediaHost(): string {
+  const explicit = (process.env.EXPO_PUBLIC_MEDIA_BASE_URL || '').trim().replace(/\/+$/, '')
+  if (explicit) return explicit
+  return apiHost()
+}
+
+/** Player/Ideal Seedance stills + orbits written by the API process. */
+function isGeneratedHologramPath(p: string): boolean {
+  if (p.startsWith('/uploads/technique-holograms/')) return true
+  // Shared Ideal renders under /pro-library/*.mp4 — not /pro-library/source filmed clips.
+  if (p.startsWith('/pro-library/') && !p.startsWith('/pro-library/source/')) return true
+  return false
+}
+
+/**
+ * Resolve `/uploads/...` paths to absolute URLs for `<Image />` / ExoPlayer.
+ * Hologram orbits stay on the API host; filmed train/pro-library source may use Railway.
  */
 export function resolveUploadUrl(path: string | null | undefined): string | null {
   if (!path) return null
   const trimmed = path.trim()
   if (!trimmed) return null
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return withNgrokSkip(trimmed)
+  if (isGeneratedHologramPath(trimmed)) {
+    return withNgrokSkip(`${generatedMediaHost()}${trimmed}`)
+  }
   if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/pro-library/')) {
-    return withNgrokSkip(`${mediaHost()}${trimmed}`)
+    return withNgrokSkip(`${filmedMediaHost()}${trimmed}`)
   }
   return trimmed
 }
@@ -53,14 +77,17 @@ export function resolveMediaUrl(path: string | null | undefined): string | null 
     // ngrok → Railway: uploads land on the API machine, so Railway 404s blank the player.
     return withNgrokSkip(trimmed)
   }
+  if (isGeneratedHologramPath(trimmed)) {
+    return withNgrokSkip(`${generatedMediaHost()}${trimmed}`)
+  }
   // Your-shot MP4s: always the API host (ngrok/laptop or production), where /technique/upload writes.
   if (trimmed.startsWith('/technique/video/')) {
     return withNgrokSkip(`${techniqueVideoHost()}${trimmed}`)
   }
   if (trimmed.startsWith('/train/') || trimmed.startsWith('/pro-library/')) {
-    return withNgrokSkip(`${mediaHost()}${trimmed}`)
+    return withNgrokSkip(`${filmedMediaHost()}${trimmed}`)
   }
-  if (trimmed.startsWith('/')) return withNgrokSkip(`${DOMAIN.replace(/\/+$/, '')}${trimmed}`)
+  if (trimmed.startsWith('/')) return withNgrokSkip(`${apiHost()}${trimmed}`)
   return resolveUploadUrl(trimmed)
 }
 

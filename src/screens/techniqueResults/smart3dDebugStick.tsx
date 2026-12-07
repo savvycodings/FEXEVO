@@ -13,7 +13,8 @@ type Props = {
 }
 
 /**
- * Debug stick parented under the Your Shot figure group — shares yaw/drop/scale.
+ * MediaPipe joint dots + bone lines, parented under the figure group (shares yaw).
+ * Stick lives in +Z-facing space beside the Ry(π) meshFlip so landmarks sit on the character.
  */
 export function Smart3DDebugStick({ poseRef }: Props) {
   const group = useRef<THREE.Group>(null)
@@ -24,12 +25,13 @@ export function Smart3DDebugStick({ poseRef }: Props) {
     const map = new Map<string, THREE.Mesh>()
     const meshes: THREE.Mesh[] = []
     for (const name of ALIGN_JOINT_NAMES) {
-      const geo = new THREE.SphereGeometry(0.04, 10, 10)
+      const geo = new THREE.SphereGeometry(0.018, 10, 10)
       const mat = new THREE.MeshBasicMaterial({
         color: LEG.test(name) ? '#FF4D8D' : '#3DDC97',
         depthTest: true,
+        depthWrite: false,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.92,
       })
       const m = new THREE.Mesh(geo, mat)
       m.visible = false

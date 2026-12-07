@@ -780,6 +780,8 @@ export const en = {
     smart3dProMissing: "No Ideal Form reference for this shot yet.",
     smart3dLimited3d:
       "Limited depth — this analysis has image pose only (no world landmarks stored). The figure still follows your shot. Re-analyze after the Modal world-landmark deploy to get full depth.",
+    smart3dMotionPrimitive: "Motion primitive",
+    smart3dMotionPrimitiveHint: "Capsule body from your analysis landmarks — the swing truth under the GLB.",
     jointAngleTitle: "{{joint}} Angle",
     contactPhase: "Contact Phase",
     view3d: "3D View",

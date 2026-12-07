@@ -487,12 +487,18 @@ export function Smart3DView({
   /** Priority / Action Plan deep-link: back from joint detail leaves Smart 3D entirely. */
   const [detailFromEntry] = useState(Boolean(entryJoint))
   const [detail, setDetail] = useState<DetailJoint | null>(entryJoint)
-  const timing = useMemo(
-    () => (poseFrames?.length ? kineticChainTiming(poseFrames, impactFrame, fps, dominantSide(poseFrames)) : null),
-    [poseFrames, impactFrame, fps]
-  )
-  const { profileGender } = useSessionData()
+  const { profileGender, profileDominantHand } = useSessionData()
   const gender = figureGender(profileGender)
+  /** Profile hand first; pose `dominantSide` only when the user never set left/right. */
+  const strikingSide = useMemo((): 'LEFT' | 'RIGHT' => {
+    if (profileDominantHand === 'left') return 'LEFT'
+    if (profileDominantHand === 'right') return 'RIGHT'
+    return poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
+  }, [profileDominantHand, poseFrames])
+  const timing = useMemo(
+    () => (poseFrames?.length ? kineticChainTiming(poseFrames, impactFrame, fps, strikingSide) : null),
+    [poseFrames, impactFrame, fps, strikingSide]
+  )
   /** Matched Neon train_sample MediaPipe sequence for Ideal Form (Compare/Overlay). */
   const [idealPro, setIdealPro] = useState<{
     frames: PoseFrameRow[]
@@ -580,18 +586,12 @@ export function Smart3DView({
   }, [analysisId])
 
   const playerStroke = useMemo(
-    () =>
-      resolvePlayerStroke(
-        poseFrames,
-        impactFrame ?? null,
-        fps ?? null,
-        poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
-      ),
-    [poseFrames, impactFrame, fps]
+    () => resolvePlayerStroke(poseFrames, impactFrame ?? null, fps ?? null, strikingSide),
+    [poseFrames, impactFrame, fps, strikingSide]
   )
 
   const motion = useMemo(() => {
-    const side = poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
+    const side = strikingSide
     const player = playerMotionTrack(poseFrames, impactFrame, fps, side)
     const idealRoot =
       idealPro?.frames.length
@@ -612,13 +612,13 @@ export function Smart3DView({
     if (__DEV__) {
       const qa = reincarnationQaSummary(poseFrames, impactFrame ?? null)
       console.log(
-        `[smart3d:qa] frames=${qa.frameCount} world=${qa.worldCount} worldOk=${qa.worldOk} impact=${qa.hasImpact} racket=${qa.racketCount} ` +
+        `[smart3d:qa] frames=${qa.frameCount} world=${qa.worldCount} worldOk=${qa.worldOk} impact=${qa.hasImpact} racket=${qa.racketCount} side=${side} profileHand=${profileDominantHand ?? 'none'} ` +
           `playerBones=${playerBones ? `${playerBones.samples.length}(w=${playerBones.usedWorld} c=${playerBones.contactAt.toFixed(2)})` : 0} ` +
           `idealBones=${idealBones ? `${idealBones.samples.length}(w=${idealBones.usedWorld} c=${idealBones.contactAt.toFixed(2)})` : 0}`
       )
     }
     return { player, ideal: idealRoot, playerBones, idealBones, side }
-  }, [poseFrames, impactFrame, fps, idealPro, playerStroke])
+  }, [poseFrames, impactFrame, fps, idealPro, playerStroke, strikingSide, profileDominantHand])
 
   /** Skeleton overlay on Ideal + Your Shot — on so retarget mismatch is visible. Long-press Compare header to toggle. */
   const [showDebugStick, setShowDebugStick] = useState(true)
@@ -1313,7 +1313,7 @@ export function Smart3DView({
     // Fill a missing player angle from pose, but keep any pro/ideal the server already returned.
     let reading: JointReading | null = served
     if (served?.you == null && poseFrames?.length && impactFrame != null) {
-      const you = poseAngle(nearestPoseByFrame(poseFrames, impactFrame), detail, dominantSide(poseFrames))
+      const you = poseAngle(nearestPoseByFrame(poseFrames, impactFrame), detail, strikingSide)
       if (you != null) {
         const rounded = Math.round(you)
         const pro = served?.pro ?? null
