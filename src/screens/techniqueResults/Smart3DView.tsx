@@ -52,7 +52,7 @@ import { useSessionData } from '../../context/SessionDataContext'
 import { JointDetailView } from './JointDetailView'
 import { KineticChainTimingView } from './KineticChainTiming'
 import { BodyPartIcon, BodyPartRail, BODY_RAIL_GAP, BODY_RAIL_W, type BodyPartId } from './BodyPartRail'
-import { dominantSide } from './movementTimeline'
+import { strikingSideFromProfile } from '../../lib/dominantHand'
 import { orbitFraction, type OrbitPreset } from './orbitPresets'
 import { figureGender, Smart3DModels, type FigureView } from './Smart3DModels'
 import { useSmart3DViewport } from './smart3dViewport'
@@ -489,12 +489,14 @@ export function Smart3DView({
   const [detail, setDetail] = useState<DetailJoint | null>(entryJoint)
   const { profileGender, profileDominantHand } = useSessionData()
   const gender = figureGender(profileGender)
-  /** Profile hand first; pose `dominantSide` only when the user never set left/right. */
+  /**
+   * Racket tether: profile dominant hand only (right → RightHand, left → LeftHand).
+   * Do NOT fall back to pose/YOLO — on backhands YOLO often tags the far side and
+   * wrongly parks the paddle on the non-dominant hand.
+   */
   const strikingSide = useMemo((): 'LEFT' | 'RIGHT' => {
-    if (profileDominantHand === 'left') return 'LEFT'
-    if (profileDominantHand === 'right') return 'RIGHT'
-    return poseFrames?.length ? dominantSide(poseFrames) : 'RIGHT'
-  }, [profileDominantHand, poseFrames])
+    return strikingSideFromProfile(profileDominantHand, 'RIGHT')
+  }, [profileDominantHand])
   const timing = useMemo(
     () => (poseFrames?.length ? kineticChainTiming(poseFrames, impactFrame, fps, strikingSide) : null),
     [poseFrames, impactFrame, fps, strikingSide]
@@ -654,10 +656,14 @@ export function Smart3DView({
   /** Turn shared by the Compare and Overlay figures. */
   // Keep a common camera and clock across the two native arrangements.
   const figureView = useMemo(() => ({ current: { target: 0, shown: 0 } as FigureView }), [analysisId])
-  const [modelPreset, setModelPreset] = useState<OrbitPreset>('front')
-  useEffect(() => setModelPreset('front'), [analysisId])
-  const pickModelPreset = (id: OrbitPreset) => {
-    setModelPreset(id)
+  /**
+   * One View 1/2/3 state for orbit seek *and* GLB yaw — same chips must not drift apart
+   * across Player / Overlay / Compare.
+   */
+  const [viewPreset, setViewPreset] = useState<OrbitPreset>('view')
+  useEffect(() => setViewPreset('view'), [analysisId])
+  const applyViewPreset = (id: OrbitPreset) => {
+    setViewPreset(id)
     const v = figureView.current
     const goal = PRESET_YAW[id]
     v.target = goal + 2 * Math.PI * Math.round((v.target - goal) / (2 * Math.PI))
@@ -673,7 +679,6 @@ export function Smart3DView({
   const [paintedUri, setPaintedUri] = useState<string | null>(null)
   const [clipError, setClipError] = useState<{ remote: string | null; message: string } | null>(null)
   const [orbitUrlHttp, setOrbitUrlHttp] = useState<number | null>(null)
-  const [viewPreset, setViewPreset] = useState<OrbitPreset>('view')
   /** Contact still that stands in when a layer has no orbit at all. */
   const [stillSize, setStillSize] = useState<{ uri: string; w: number; h: number } | null>(null)
   const [stillFailedUri, setStillFailedUri] = useState<string | null>(null)
@@ -829,7 +834,7 @@ export function Smart3DView({
     setOrbitUrlHttp(null)
     setNaturalClip(null)
     setPlayDurationMs(null)
-    if (layer === 'overlay') setViewPreset('view')
+    if (layer === 'overlay') applyViewPreset('view')
   }, [remoteClip, layer])
 
   // Leaving Smart 3D stops any paint or frame play-through still running.
@@ -1241,17 +1246,16 @@ export function Smart3DView({
   const stageW = stageSize.w || stageWidth
   const stageH = stageSize.h || fallbackStageH
   // Prefer real orbit/natural size so dots track the COVER-fitted video in a tall stage.
-  // Fall back to square hologram stills only before video metadata arrives.
+  // Avoid square 1024 fallback (shifts orbs). Prefer still aspect, else stage aspect.
+  const coverW =
+    clipWidth && clipHeight ? clipWidth : stillSize && stillSize.w > 0 ? stillSize.w : stageW
+  const coverH =
+    clipWidth && clipHeight ? clipHeight : stillSize && stillSize.h > 0 ? stillSize.h : stageH
   const placed =
     stageW && stageH
       ? stillLoaded
         ? containPlacement(stageW, stageH, stillLoaded.w, stillLoaded.h)
-        : coverPlacement(
-            stageW,
-            stageH,
-            clipWidth && clipHeight ? clipWidth : 1024,
-            clipWidth && clipHeight ? clipHeight : 1024
-          )
+        : coverPlacement(stageW, stageH, coverW, coverH)
       : null
 
   useEffect(() => {
@@ -1624,7 +1628,7 @@ export function Smart3DView({
             </View>
           </View>
           <View style={styles.presetColumn} pointerEvents="box-none">
-            <SmartViewPresets value={modelPreset} onChange={pickModelPreset} />
+            <SmartViewPresets value={viewPreset} onChange={applyViewPreset} />
           </View>
         </Smart3DModels>
       ) : (
@@ -1898,7 +1902,7 @@ export function Smart3DView({
         {/* Sibling of the video clip so AVPlayerLayer / markers cannot sit above the View buttons. */}
         {canOverlayViews ? (
           <View style={styles.presetColumn} pointerEvents="box-none">
-            <SmartViewPresets value={viewPreset} onChange={setViewPreset} />
+            <SmartViewPresets value={viewPreset} onChange={applyViewPreset} />
           </View>
         ) : null}
       </View>

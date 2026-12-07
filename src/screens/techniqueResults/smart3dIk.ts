@@ -331,8 +331,9 @@ export function applyIkRetarget(
       stickWorld(knee, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        // Soft thigh aim (V4): never full-weight — foreshortened MP thighs still sit.
-        setBoneWorldAim(upper, bindU, restU, d.normalize(), 0.5)
+        // Full-weight aim: PoseScrub (raw MP) and character must read the same motion.
+        // Soft weights made the mesh lag/warp away from the stick the user trusts.
+        setBoneWorldAim(upper, bindU, restU, d.normalize(), 1)
         aimed++
       }
       upper.updateWorldMatrix(true, true)
@@ -343,7 +344,7 @@ export function applyIkRetarget(
       stickWorld(ankle, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(lower, bindL, restL, d.normalize(), 0.85)
+        setBoneWorldAim(lower, bindL, restL, d.normalize(), 1)
         aimed++
       }
       lower.updateWorldMatrix(true, false)
@@ -359,7 +360,7 @@ export function applyIkRetarget(
       stickWorld(tip, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(foot, bindF, restF, d.normalize(), 0.75)
+        setBoneWorldAim(foot, bindF, restF, d.normalize(), 1)
         aimed++
       }
     }
@@ -420,7 +421,7 @@ export function applyIkRetarget(
       stickWorld(wrist, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(hand, bindH, restH, d.normalize(), 0.45)
+        setBoneWorldAim(hand, bindH, restH, d.normalize(), 1)
         aimed++
       }
     }

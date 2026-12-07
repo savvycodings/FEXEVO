@@ -19,6 +19,7 @@ import {
 } from '../lib/gamificationApi'
 import type { ActivitySession } from '../lib/activitySession'
 import { formatApiError } from '../lib/formatApiError'
+import { parseDominantHand } from '../lib/dominantHand'
 import { DOMAIN } from '../../constants'
 
 export type RatingCategoryRow = {
@@ -316,8 +317,7 @@ export function SessionDataProvider({
       setProfileAreaLocation(typeof area === 'string' && area.trim() ? area.trim() : null)
       const gender = body.profile?.gender
       setProfileGender(typeof gender === 'string' && gender.trim() ? gender.trim() : null)
-      const handRaw = (body.profile?.dominantHand ?? '').toLowerCase()
-      const hand = handRaw === 'left' || handRaw === 'right' ? handRaw : null
+      const hand = parseDominantHand(body.profile?.dominantHand)
       setProfileDominantHand(hand)
       const role =
         body.profile != null
@@ -369,8 +369,8 @@ export function SessionDataProvider({
     }
     const gender = cached?.profile?.gender
     if (typeof gender === 'string' && gender.trim()) setProfileGender(gender.trim())
-    const handRaw = (cached?.profile?.dominantHand ?? '').toLowerCase()
-    if (handRaw === 'left' || handRaw === 'right') setProfileDominantHand(handRaw)
+    const hand = parseDominantHand(cached?.profile?.dominantHand)
+    if (hand) setProfileDominantHand(hand)
   }, [])
 
   const invalidate = useCallback(() => {

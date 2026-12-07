@@ -18,6 +18,7 @@ import {
   indexSkeleton,
   poseFramePairAtSwingT,
   resetBones,
+  resolveStrokeWindow,
   sampleBoneTrack,
   updateSkinnedMeshes,
   type BoneTrack,
@@ -34,6 +35,7 @@ import {
   type AlignedPose,
 } from './smart3dPoseAlign'
 import { measureRigCalibration, type RigCalibration } from './smart3dRigCalib'
+import { lerpRootTravelMeters, strokeRootRef } from './smart3dRootTravel'
 import { Smart3DRacket } from './smart3dRacket'
 import { warpPlayTime } from './smart3dWarp'
 import { useSmart3DViewport } from './smart3dViewport'
@@ -129,11 +131,31 @@ const FIGURE_H = 1.8
 const FIGURE_W = 2.5
 /** Centre of each figure from the middle in the side-by-side view. */
 const SIDE_X = 1.3
-const PLAY_SECONDS = 2.6
+/** Fallback when pose/fps missing — ~BEFORE+AFTER contact window. */
+const DEFAULT_SWING_SECONDS = 1.75
+/** 0.5× first — pose truth is ~video fps (~24–60); half-speed reads smoother for coaching. */
+const PLAY_RATES = [0.5, 1] as const
+type PlayRate = (typeof PLAY_RATES)[number]
+const DEFAULT_PLAY_RATE: PlayRate = 0.5
 const STEP = Math.PI / 4
 const REST_ROOT = { yaw: 0, tilt: 0, drop: 0 }
 
 type Clock = { t: number; playing: boolean }
+
+/** Real-time length of the Play scrub window (stroke frames ÷ fps). */
+function swingDurationSeconds(
+  frames: PoseFrameRow[] | undefined,
+  impactFrame: number | null | undefined,
+  fps: number | null | undefined,
+  side: 'LEFT' | 'RIGHT',
+  strokeOverride?: Partial<StrokeWindow> | null
+): number {
+  if (!frames?.length) return DEFAULT_SWING_SECONDS
+  const rate = fps && fps > 0 ? fps : 30
+  const stroke = resolveStrokeWindow(frames, impactFrame ?? null, fps ?? null, side, strokeOverride)
+  const sec = (stroke.endFrame - stroke.startFrame) / rate
+  return Math.max(0.35, Math.min(5, Number.isFinite(sec) ? sec : DEFAULT_SWING_SECONDS))
+}
 
 function Figure({
   gltf,
@@ -247,6 +269,16 @@ function Figure({
     if (!poseFrames?.length) return null
     return estimateClipAlignScale(poseFrames, prepared.calib, true)
   }, [poseFrames, prepared.calib])
+  /** Stroke window for lateral root travel (stance ref at start). */
+  const strokeWindow = useMemo(() => {
+    if (!poseFrames?.length) return null
+    return resolveStrokeWindow(poseFrames, impactFrame ?? null, fps ?? null, racketSide, strokeOverride)
+  }, [poseFrames, impactFrame, fps, racketSide, strokeOverride])
+  /** Image-normalized ankle/hip X at stroke start — zero travel baseline. */
+  const rootRefX = useMemo(
+    () => strokeRootRef(poseFrames, strokeWindow),
+    [poseFrames, strokeWindow]
+  )
   const livePoseAvailable = useRef(false)
   const marker = useRef<THREE.Group>(null)
   const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
@@ -262,6 +294,7 @@ function Figure({
   useEffect(() => { previousStatus.current=''; view.current.kick?.() }, [inspectBone, probe, view])
   const group = useRef<THREE.Group>(null)
   const loggedTrack = useRef(false)
+  const loggedRoot = useRef(false)
   const qaBucket = useRef(-1)
   const stickPoseRef = useRef<AlignedPose | null>(null)
   /** Previous bone locals — slerped toward each IK solve so Play feels continuous. */
@@ -283,6 +316,7 @@ function Figure({
 
   useEffect(() => {
     loggedTrack.current = false
+    loggedRoot.current = false
     qaBucket.current = -1
     smoothPose.current.clear()
     smoothStick.current = null
@@ -298,11 +332,10 @@ function Figure({
     const jumped = Math.abs(sampleT - lastSampleT.current) > 0.07
     lastSampleT.current = sampleT
     const step = Math.min(Math.max(delta, 0), 1 / 20)
-    // Arms ease a bit slower so a bad early elbow doesn't flash-contort the mesh.
-    // V3: heavier body + arm smoothing for fluid Play vs jagged MP samples.
+    // Light smoothing only — heavy EMA made the mesh drift away from PoseScrub (raw MP).
     const armBone = /Arm|Hand/
     for (const [name, bone] of prepared.bonesByName) {
-      const rate = armBone.test(name) ? 12 : 20
+      const rate = armBone.test(name) ? 28 : 36
       const alpha = jumped ? 1 : 1 - Math.exp(-step * rate)
       let slot = smoothPose.current.get(name)
       if (!slot) {
@@ -356,32 +389,34 @@ function Figure({
         })
         if (a && b) aligned = lerpAlignedPose(a, b, pair.alpha)
         else aligned = a ?? b
+        // Floor-axis L/R travel from raw image ankle/hip X (before Y180 so FACE_CAM
+        // maps image-right to screen-right). Sole Y plant stays; only additive X.
+        if (aligned && rootRefX != null) {
+          const rootX = lerpRootTravelMeters(pair.a, pair.b, pair.alpha, rootRefX, FIGURE_H)
+          if (Math.abs(rootX) > 1e-5) {
+            const joints = new Map<string, THREE.Vector3>()
+            for (const [name, p] of aligned.joints) {
+              joints.set(name, p.clone().add(new THREE.Vector3(rootX, 0, 0)))
+            }
+            aligned = { ...aligned, joints }
+          }
+          if (__DEV__ && !loggedRoot.current) {
+            loggedRoot.current = true
+            console.log(
+              `[smart3d:root] refX=${rootRefX.toFixed(3)} rootX@t=${rootX.toFixed(3)}m ` +
+                `stroke=${strokeWindow ? `${strokeWindow.startFrame}-${strokeWindow.endFrame}` : 'none'}`
+            )
+          }
+        }
         // Shared with Ideal: hybrid remaps world legs into the image frame first, so
         // this flip never has to be skipped (skipping broke legs backward vs torso).
         if (aligned) aligned = flipAlignedPoseY180(aligned)
-        // Stick EMA (V4): damp XY motion + *heavier* temporal depth (Z) so knee-back
-        // doesn't flicker sit↔stand frame-to-frame.
+        // Light stick EMA — PoseScrub shows raw MP; mesh must track it, not a lagged hybrid.
+        // Also softens root travel (~0.55) so the loop doesn't stutter L/R.
         if (aligned) {
           const jumped = Math.abs(t - lastSampleT.current) > 0.07
           if (!jumped && smoothStick.current) {
-            aligned = lerpAlignedPose(smoothStick.current, aligned, 0.2)
-            // Extra Z lag on legs / hips (depth channel).
-            for (const name of [
-              'LEFT_HIP',
-              'RIGHT_HIP',
-              'LEFT_KNEE',
-              'RIGHT_KNEE',
-              'LEFT_ANKLE',
-              'RIGHT_ANKLE',
-              'LEFT_HEEL',
-              'RIGHT_HEEL',
-              'LEFT_FOOT_INDEX',
-              'RIGHT_FOOT_INDEX',
-            ]) {
-              const cur = aligned.joints.get(name)
-              const prev = smoothStick.current.joints.get(name)
-              if (cur && prev) cur.z = prev.z * 0.72 + cur.z * 0.28
-            }
+            aligned = lerpAlignedPose(smoothStick.current, aligned, 0.55)
           }
           smoothStick.current = aligned
         }
@@ -520,15 +555,21 @@ function Figure({
     }
   }, -1)
 
+  const handBoneName = racketSide === 'LEFT' ? 'LeftHand' : 'RightHand'
   const handBone =
-    prepared.bonesByName.get(racketSide === 'LEFT' ? 'LeftHand' : 'RightHand') ?? null
+    prepared.bonesByName.get(handBoneName) ??
+    prepared.bonesByName.get(`mixamorig:${handBoneName}`) ??
+    prepared.bonesByName.get(`mixamorig${handBoneName}`) ??
+    null
 
   return (
     <>
     {/* Stick + mesh share this group — same lab architecture (one space, model follows stick). */}
     <group ref={group}>
       <primitive object={prepared.root} />
-      {showRacket ? <Smart3DRacket handBone={handBone} silver={silver} /> : null}
+      {showRacket ? (
+        <Smart3DRacket handBone={handBone} side={racketSide} silver={silver} />
+      ) : null}
       {showDebugStick ? <Smart3DDebugStick poseRef={stickPoseRef} /> : null}
     </group>
     {inspectionActive ? <group ref={marker} visible={false}>
@@ -558,11 +599,14 @@ function Floor({ x }: { x: number }) {
 function Driver({
   clock,
   view,
+  playSecondsRef,
   onEnd,
   onPlayTime,
 }: {
   clock: MutableRefObject<Clock>
   view: MutableRefObject<FigureView>
+  /** Wall-clock seconds for t=0→1 at the current rate (swing duration / playRate). */
+  playSecondsRef: MutableRefObject<number>
   onEnd: () => void
   onPlayTime?: (t: number, playing: boolean) => void
 }) {
@@ -583,9 +627,11 @@ function Driver({
     if (Math.abs(v.target - v.shown) < 1e-4) v.shown = v.target
     const c = clock.current
     if (c.playing) {
-      c.t = Math.min(1, c.t + step / PLAY_SECONDS)
+      const span = Math.max(0.2, playSecondsRef.current)
+      c.t += step / span
+      // Loop the swing scrub until the user pauses.
       if (c.t >= 1) {
-        c.playing = false
+        c.t = c.t % 1
         onEnd()
       }
     }
@@ -718,6 +764,8 @@ export function Smart3DModels({
   const clock = useRef<Clock>({ t: view.current.playT ?? 0, playing: false })
   const [playing, setPlaying] = useState(false)
   const [playT, setPlayT] = useState(clock.current.t)
+  /** Default 0.5× for smoother review; tap to 1× for real video pace. */
+  const [playRate, setPlayRate] = useState<PlayRate>(DEFAULT_PLAY_RATE)
   const [ready, setReady] = useState(0)
   const cameraWindow = useRef<CameraWindow>({ crop: view.current.crop ?? FIT, pitch: view.current.pitch ?? 0 })
   const [inspection, setInspection] = useState<Inspection>(null)
@@ -729,6 +777,20 @@ export function Smart3DModels({
   onPlayTimeRef.current = onPlayTime
   const side = arrangement === 'side'
   const sharedGltf = useRiggedGltf(RIGGED_PLAYER)
+
+  const swingSeconds = useMemo(
+    () => swingDurationSeconds(poseFrames, impactFrame, fps, racketSide, strokeOverride),
+    [poseFrames, impactFrame, fps, racketSide, strokeOverride]
+  )
+  const playSecondsRef = useRef(swingSeconds / playRate)
+  playSecondsRef.current = Math.max(0.2, swingSeconds / playRate)
+
+  const cyclePlayRate = () => {
+    setPlayRate((prev) => {
+      const i = PLAY_RATES.indexOf(prev)
+      return PLAY_RATES[(i + 1) % PLAY_RATES.length]!
+    })
+  }
 
   useEffect(() => {
     setReady(0)
@@ -786,6 +848,7 @@ export function Smart3DModels({
       setPlayClock(c.t, false)
       return
     }
+    // Resume the loop from where it was paused (wrap if somehow at the end).
     if (c.t >= 1) c.t = 0
     setPlayClock(c.t, true)
   }
@@ -842,14 +905,16 @@ export function Smart3DModels({
             <Driver
               clock={clock}
               view={view}
+              playSecondsRef={playSecondsRef}
               onEnd={() => {
-                setPlaying(false)
+                // Loop wrap — keep playing; just sync scrub UI to the restarted t.
                 view.current.playT = clock.current.t
                 setPlayT(clock.current.t)
               }}
               onPlayTime={(t, isPlaying) => {
                 view.current.playT = t
                 setPlayT(t)
+                setPlaying(isPlaying)
                 onPlayTimeRef.current?.(t, isPlaying)
               }}
             />
@@ -996,6 +1061,17 @@ export function Smart3DModels({
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`Playback speed ${playRate}x`}
+              testID={testID ? `${testID}-speed` : undefined}
+              onPress={cyclePlayRate}
+              style={[styles.ctrl, styles.speedCtrl, playRate < 1 && styles.activeControl]}
+            >
+              <Text allowFontScaling={false} style={[styles.speedLabel, { fontFamily: theme.mediumFont }]}>
+                {playRate === 1 ? '1×' : '0.5×'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel="Rotate right"
               testID={testID ? `${testID}-rotate-right` : undefined}
               onPress={() => turn(1)}
@@ -1063,5 +1139,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   play: { width: 56, height: 56, borderRadius: 28, borderColor: '#7AECFF', backgroundColor: '#0048FF' },
+  speedCtrl: { width: 48, paddingHorizontal: 4 },
+  speedLabel: { color: UI.text, fontSize: 13 },
   ctrlOff: { opacity: 0.5 },
 })

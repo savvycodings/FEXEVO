@@ -5,15 +5,17 @@ import * as THREE from 'three'
 type Props = {
   /** Striking-hand bone; racket follows this after each IK solve. */
   handBone: THREE.Bone | null
+  /** Which hand the paddle is glued to — mirrors layout for LeftHand. */
+  side?: 'LEFT' | 'RIGHT'
   /** Soften Ideal silver vs player blue. */
   silver?: boolean
 }
 
 /**
  * Lightweight padel-racket proxy parented in world to the striking hand.
- * Grip sits at the hand; shaft + head extend along the hand rest (+X for Mixamo-style).
+ * Grip sits at the hand; shaft + head extend along the hand rest (+X Right / −X Left).
  */
-export function Smart3DRacket({ handBone, silver = false }: Props) {
+export function Smart3DRacket({ handBone, side = 'RIGHT', silver = false }: Props) {
   const group = useRef<THREE.Group>(null)
   const mat = useMemo(
     () =>
@@ -28,17 +30,18 @@ export function Smart3DRacket({ handBone, silver = false }: Props) {
   )
 
   const parts = useMemo(() => {
+    const sx = side === 'LEFT' ? -1 : 1
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.14, 10), mat)
     grip.rotation.z = Math.PI / 2
-    grip.position.set(0.07, 0, 0)
+    grip.position.set(sx * 0.07, 0, 0)
 
     const throat = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.1, 8), mat)
     throat.rotation.z = Math.PI / 2
-    throat.position.set(0.18, 0, 0)
+    throat.position.set(sx * 0.18, 0, 0)
 
     const head = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.014, 8, 20), mat)
     head.rotation.y = Math.PI / 2
-    head.position.set(0.32, 0, 0)
+    head.position.set(sx * 0.32, 0, 0)
 
     const face = new THREE.Mesh(
       new THREE.CircleGeometry(0.095, 20),
@@ -52,10 +55,10 @@ export function Smart3DRacket({ handBone, silver = false }: Props) {
       })
     )
     face.rotation.y = Math.PI / 2
-    face.position.set(0.32, 0, 0)
+    face.position.set(sx * 0.32, 0, 0)
 
     return { grip, throat, head, face }
-  }, [mat, silver])
+  }, [mat, silver, side])
 
   useLayoutEffect(() => {
     return () => {
@@ -78,8 +81,9 @@ export function Smart3DRacket({ handBone, silver = false }: Props) {
     g.visible = true
     hand.updateWorldMatrix(true, false)
     hand.matrixWorld.decompose(g.position, g.quaternion, _scale)
-    // Slight grip offset in hand local → world
-    _off.set(0.04, -0.02, 0).applyQuaternion(g.quaternion)
+    // Slight grip offset in hand local → world (mirrored for left hand)
+    const sx = side === 'LEFT' ? -1 : 1
+    _off.set(sx * 0.04, -0.02, 0).applyQuaternion(g.quaternion)
     g.position.add(_off)
   })
 

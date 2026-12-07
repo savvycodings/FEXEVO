@@ -91,6 +91,42 @@ function restoreSegmentLength(
   child.copy(parent).addScaledVector(dir, targetLen)
 }
 
+/**
+ * Arm length restore: keep reach direction (swing plane), optionally blend toward a
+ * world-mapped child hint when the image segment is heavily foreshortened.
+ * Unlike legs, do NOT bias down+back (that creates a fake droop).
+ */
+function restoreSegmentLengthReach(
+  parent: THREE.Vector3,
+  child: THREE.Vector3,
+  targetLen: number,
+  worldChildHint: THREE.Vector3 | null
+) {
+  if (!(targetLen > 1e-4)) return
+  const d = child.clone().sub(parent)
+  const len = d.length()
+  if (len < 1e-6) {
+    if (worldChildHint) {
+      const hint = worldChildHint.clone().sub(parent)
+      if (hint.lengthSq() > 1e-8) {
+        child.copy(parent).addScaledVector(hint.normalize(), targetLen)
+        return
+      }
+    }
+    return
+  }
+  if (len >= targetLen * 0.88) return
+  const dir = d.multiplyScalar(1 / len)
+  if (worldChildHint) {
+    const hint = worldChildHint.clone().sub(parent)
+    if (hint.lengthSq() > 1e-8) {
+      const collapse = 1 - len / targetLen
+      dir.lerp(hint.normalize(), collapse * 0.45).normalize()
+    }
+  }
+  child.copy(parent).addScaledVector(dir, targetLen)
+}
+
 function okImg(p: LandmarkPoint | undefined): p is LandmarkPoint {
   return Boolean(p) && Number.isFinite(p!.x) && Number.isFinite(p!.y) && (p!.visibility ?? 1) >= 0.25
 }
@@ -319,6 +355,19 @@ const WORLD_LEG_JOINTS = [
   'RIGHT_FOOT_INDEX',
 ] as const
 
+/**
+ * Upper-limb joints fused the same way as legs: image lateral + world-dominated depth.
+ * Never rename L/R — lateral always comes from the image silhouette.
+ */
+const WORLD_ARM_JOINTS = [
+  'LEFT_SHOULDER',
+  'RIGHT_SHOULDER',
+  'LEFT_ELBOW',
+  'RIGHT_ELBOW',
+  'LEFT_WRIST',
+  'RIGHT_WRIST',
+] as const
+
 type PoseBasis = {
   mid: THREE.Vector3
   right: THREE.Vector3
@@ -377,7 +426,7 @@ function kneeFwdAmount(pose: AlignedPose, basis: PoseBasis): number | null {
 }
 
 /**
- * Image arms/torso + world leg shape remapped into the *image* facing frame.
+ * Image torso + world-depth legs/arms remapped into the *image* facing frame.
  * If remapped knees land behind the torso (world forward often opposite image),
  * flip only the front/back axis — never rename L/R joints.
  */
@@ -398,27 +447,31 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   const imgKneeFwd = kneeFwdAmount(image, imgBasis)
 
   const legSet = new Set<string>(WORLD_LEG_JOINTS)
+  const armSet = new Set<string>(WORLD_ARM_JOINTS)
   const joints = new Map<string, THREE.Vector3>()
   for (const [name, v] of image.joints) {
-    if (legSet.has(name)) continue
+    if (legSet.has(name) || armSet.has(name)) continue
     joints.set(name, v.clone())
   }
 
   const tmp = new THREE.Vector3()
   const tmp2 = new THREE.Vector3()
-  let legsTaken = 0
+
   /**
-   * Kitchen-sink leg fuse (V4):
-   * - Lateral (right) + most of up from *image* silhouette (facing / framing).
-   * - Forward depth heavily from *world* (knees back in a crouch — kills chair-sit).
-   * - Image landmark z also contributes a soft depth prior when world is weak.
+   * Kitchen-sink limb fuse (V4 legs / V5 arms):
+   * - Lateral (right) from *image* silhouette (facing / framing — never L/R rename).
+   * - Forward depth heavily from *world* (reach / crouch depth).
+   * - Soft depth_prior nudge when present.
    */
-  const DEPTH_FROM_WORLD = 0.88
-  const UP_FROM_WORLD = 0.55
-  for (const name of WORLD_LEG_JOINTS) {
+  const fuseLimbJoint = (
+    name: string,
+    depthFromWorld: number,
+    upFromWorld: number,
+    priorWeight: number
+  ): boolean => {
     const w = world.joints.get(name)
     const imgJ = image.joints.get(name)
-    if (!w || !imgJ) continue
+    if (!w || !imgJ) return false
     const rel = tmp.copy(w).sub(wrBasis.mid)
     const mapped = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
     mapped.add(imgBasis.mid)
@@ -427,14 +480,13 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     const mapOff = mapped.clone().sub(imgBasis.mid)
     const lx = imgOff.dot(imgBasis.right)
     const ly =
-      imgOff.dot(imgBasis.up) * (1 - UP_FROM_WORLD) + mapOff.dot(imgBasis.up) * UP_FROM_WORLD
+      imgOff.dot(imgBasis.up) * (1 - upFromWorld) + mapOff.dot(imgBasis.up) * upFromWorld
     let lz =
-      imgOff.dot(imgBasis.fwd) * (1 - DEPTH_FROM_WORLD) +
-      mapOff.dot(imgBasis.fwd) * DEPTH_FROM_WORLD
-    // Depth prior: analyzer fused field, else synthesize from image-z + world-z (older clips).
+      imgOff.dot(imgBasis.fwd) * (1 - depthFromWorld) +
+      mapOff.dot(imgBasis.fwd) * depthFromWorld
     const priorZ = depthPriorZ(row, name)
     if (priorZ != null) {
-      lz += priorZ * 0.12
+      lz += priorZ * priorWeight
     }
     joints.set(
       name,
@@ -444,9 +496,33 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
         .addScaledVector(imgBasis.up, ly)
         .addScaledVector(imgBasis.fwd, lz)
     )
-    legsTaken++
+    return true
+  }
+
+  let legsTaken = 0
+  const DEPTH_FROM_WORLD = 0.88
+  const UP_FROM_WORLD = 0.55
+  for (const name of WORLD_LEG_JOINTS) {
+    if (fuseLimbJoint(name, DEPTH_FROM_WORLD, UP_FROM_WORLD, 0.12)) legsTaken++
   }
   if (legsTaken < 4) return image
+
+  // Arms: same recipe; slightly softer on shoulders (torso anchors), stronger on elbow/wrist reach.
+  let armsTaken = 0
+  for (const name of WORLD_ARM_JOINTS) {
+    const isShoulder = name.endsWith('_SHOULDER')
+    const depthW = isShoulder ? 0.72 : 0.85
+    const upW = isShoulder ? 0.45 : 0.5
+    if (fuseLimbJoint(name, depthW, upW, 0.1)) armsTaken++
+  }
+  // If world arms missing, fall back to image arms so we still have a stick.
+  if (armsTaken < 4) {
+    for (const name of WORLD_ARM_JOINTS) {
+      if (joints.has(name)) continue
+      const imgJ = image.joints.get(name)
+      if (imgJ) joints.set(name, imgJ.clone())
+    }
+  }
 
   // Safety: if knees still disagree with image front, reflect again through coronal plane.
   const kL = joints.get('LEFT_KNEE')
@@ -574,6 +650,31 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
 
+  // Arm bone-length restore: foreshortened image upper-arm/forearm → calib lengths.
+  // Hint from world-mapped joints (same flipFwd basis) so collapsed elbows regain reach depth.
+  {
+    const upperLen = options.calib?.upperArmLen ?? (options.figureH ?? 1) * 0.28
+    const foreLen = options.calib?.forearmLen ?? (options.figureH ?? 1) * 0.26
+    const worldHint = (name: string): THREE.Vector3 | null => {
+      const w = world.joints.get(name)
+      if (!w) return null
+      const rel = tmp.copy(w).sub(wrBasis.mid)
+      const mapped = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
+      return mapped.add(imgBasis.mid)
+    }
+    for (const side of ['LEFT', 'RIGHT'] as const) {
+      const shoulder = joints.get(`${side}_SHOULDER`)
+      const elbow = joints.get(`${side}_ELBOW`)
+      const wrist = joints.get(`${side}_WRIST`)
+      if (shoulder && elbow) {
+        restoreSegmentLengthReach(shoulder, elbow, upperLen, worldHint(`${side}_ELBOW`))
+      }
+      if (elbow && wrist) {
+        restoreSegmentLengthReach(elbow, wrist, foreLen, worldHint(`${side}_WRIST`))
+      }
+    }
+  }
+
   const calib = options.calib ?? null
   const mirrorXZ = options.mirrorXZ === true
   if (calib) {
@@ -688,6 +789,9 @@ export function alignedMid(pose: AlignedPose, a: string, b: string): THREE.Vecto
 /**
  * Map stick/IK targets into meshFlip space (Ry 180°) so they register on the
  * yaw-flipped GLB while the stick stays a sibling of meshFlip under the figure group.
+ *
+ * This is a change-of-basis into the yaw-flipped mesh — NOT a person-mirror.
+ * Do not rename LEFT↔RIGHT here; that double-mirrors arms and sends wrists flying.
  */
 export function flipAlignedPoseY180(pose: AlignedPose): AlignedPose {
   const joints = new Map<string, THREE.Vector3>()

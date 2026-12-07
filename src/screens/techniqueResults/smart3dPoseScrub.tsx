@@ -36,7 +36,9 @@ type Props = {
 }
 
 /**
- * Phase-4 QA strip: MediaPipe stick figure scrubbed to the same Play t as the GLB reincarnation.
+ * QA strip under Compare: raw MediaPipe *image* landmarks at the same Play t as the GLB.
+ * This is the ground-truth silhouette — the character should follow these segment
+ * directions (IK). If mesh ≠ this stick, retarget/smoothing is drifting.
  */
 export function Smart3DPoseScrub({ frames, impactFrame, fps, playT, side = 'RIGHT', label, fontFamily }: Props) {
   const pose = useMemo(

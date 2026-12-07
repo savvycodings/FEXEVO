@@ -14,9 +14,9 @@ const CAMERA_YAW: Record<string, number> = {
 export type OrbitPreset = 'view' | 'front' | 'side'
 
 /**
- * View 1 / 2 / 3 along the orbit, measured from the filmed angle (clockwise).
- * Even spacing so both player and pro always share the same relative perspective —
- * camera-relative "front/side" made View 1 and View 2 identical for front-on shots.
+ * View 1 / 2 / 3 along the orbit, measured from the orbit start (filmed / still angle).
+ * Even spacing (0, ⅓, ⅔) — do not map preset ids to anatomical front/side via viewId;
+ * that made View 1 and View 2 identical on front-on shots. Labels in UI are View 1/2/3.
  */
 export function orbitFraction(preset: OrbitPreset, _viewId?: string | null | undefined): number {
   switch (preset) {

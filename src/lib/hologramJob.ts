@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { authClient } from './auth-client'
 import { resolveUploadUrl } from './mediaUrl'
 import { prefetchOrbitVideo } from './orbitCache'
+import { densifyOrbitFrames } from './orbitKeypoints'
 
 export type HologramStatus = 'idle' | 'running' | 'done' | 'failed'
 
@@ -83,7 +84,9 @@ function parseOrbitFrames(raw: unknown): HologramOrbitFrame[] | null {
     if (typeof row.frame !== 'number' || !keypoints) continue
     out.push({ frame: row.frame, keypoints })
   }
-  return out.length ? out : null
+  if (!out.length) return null
+  // Densify short dropouts client-side so older sparse orbits scrub without blanking.
+  return densifyOrbitFrames(out)
 }
 
 function num(v: unknown): number | null {
