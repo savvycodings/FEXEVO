@@ -362,12 +362,17 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
 
   const tmp = new THREE.Vector3()
   let legsTaken = 0
+  // World depth helps crouch length; image keeps athletic (not chair) silhouette.
+  // 0.45 world / 0.55 image — video QA showed full world remap still over-sat.
+  const WORLD_LEG_BLEND = 0.45
   for (const name of WORLD_LEG_JOINTS) {
     const w = world.joints.get(name)
-    if (!w) continue
+    const imgJ = image.joints.get(name)
+    if (!w || !imgJ) continue
     const rel = tmp.copy(w).sub(wrBasis.mid)
     const mapped = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
-    joints.set(name, imgBasis.mid.clone().add(mapped))
+    mapped.add(imgBasis.mid)
+    joints.set(name, imgJ.clone().lerp(mapped, WORLD_LEG_BLEND))
     legsTaken++
   }
   if (legsTaken < 4) return image
@@ -393,8 +398,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
 
-  // Drop the whole stick so rebuilt world legs sit on the sole (crouch), without
-  // changing facing — image upper rides down with the hips.
+  // Soft sole plant — only lift feet; do not drag the whole torso into a deeper sit.
   const targetSoleY = options.calib?.soleY ?? 0
   let floorY = Infinity
   for (const name of FOOT_JOINTS) {
@@ -406,8 +410,13 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   if (!Number.isFinite(floorY) && anL && anR) floorY = 0.5 * (anL.y + anR.y)
   if (Number.isFinite(floorY)) {
     const lift = targetSoleY - floorY
-    if (Math.abs(lift) > 1e-5) {
-      for (const p of joints.values()) p.y += lift
+    // Cap downward plant so crouch depth stays near the image silhouette.
+    const capped = Math.max(-0.04, Math.min(0.08, lift))
+    if (Math.abs(capped) > 1e-5) {
+      for (const name of WORLD_LEG_JOINTS) {
+        const p = joints.get(name)
+        if (p) p.y += capped
+      }
     }
   }
 

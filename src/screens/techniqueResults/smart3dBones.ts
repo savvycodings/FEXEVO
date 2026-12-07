@@ -489,6 +489,24 @@ export function resolveStrokeWindow(
   start = Math.min(start, contact - 0.15 * rate)
   end = Math.max(end, contact + 0.2 * rate)
 
+  // Lob / high finish: wrist often peaks after speed drops. Extend the window through
+  // the highest post-contact wrist so Play doesn't freeze the arm in the air mid-finish.
+  const sorted = [...frames].sort((a, b) => a.frame - b.frame)
+  let peakWristY = Infinity
+  let peakWristFrame = contact
+  for (const row of sorted) {
+    if (row.frame < contact || row.frame > contact + 1.2 * rate) continue
+    const w = row.landmarks[wristKey]
+    if (!okImg(w)) continue
+    if (w.y < peakWristY) {
+      peakWristY = w.y
+      peakWristFrame = row.frame
+    }
+  }
+  if (peakWristFrame > end) {
+    end = Math.min(sorted[sorted.length - 1]!.frame, peakWristFrame + 0.15 * rate)
+  }
+
   return { startFrame: start, contactFrame: contact, endFrame: end }
 }
 

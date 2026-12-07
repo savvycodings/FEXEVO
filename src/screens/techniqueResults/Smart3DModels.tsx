@@ -266,6 +266,8 @@ function Figure({
   const stickPoseRef = useRef<AlignedPose | null>(null)
   /** Previous bone locals — slerped toward each IK solve so Play feels continuous. */
   const smoothPose = useRef<Map<string, { q: THREE.Quaternion; p: THREE.Vector3 }>>(new Map())
+  /** EMA of the MediaPipe stick so IK targets don't jump frame-to-frame (jagged mesh). */
+  const smoothStick = useRef<AlignedPose | null>(null)
   const lastSampleT = useRef(0)
   /**
    * Lab lesson: stick + mesh must share ONE parent space (no meshFlip / pose-flip split).
@@ -283,6 +285,7 @@ function Figure({
     loggedTrack.current = false
     qaBucket.current = -1
     smoothPose.current.clear()
+    smoothStick.current = null
     lastSampleT.current = 0
     meshFill.current = 1
     prepared.root.scale.setScalar(prepared.baseScale)
@@ -296,9 +299,10 @@ function Figure({
     lastSampleT.current = sampleT
     const step = Math.min(Math.max(delta, 0), 1 / 20)
     // Arms ease a bit slower so a bad early elbow doesn't flash-contort the mesh.
+    // V2: slightly heavier body smoothing — video is fluid; raw MP→IK looked jagged.
     const armBone = /Arm|Hand/
     for (const [name, bone] of prepared.bonesByName) {
-      const rate = armBone.test(name) ? 22 : 40
+      const rate = armBone.test(name) ? 16 : 28
       const alpha = jumped ? 1 : 1 - Math.exp(-step * rate)
       let slot = smoothPose.current.get(name)
       if (!slot) {
@@ -355,6 +359,14 @@ function Figure({
         // Shared with Ideal: hybrid remaps world legs into the image frame first, so
         // this flip never has to be skipped (skipping broke legs backward vs torso).
         if (aligned) aligned = flipAlignedPoseY180(aligned)
+        // Stick EMA (V2): damp MP jitter before IK so Play isn't frame-steppy.
+        if (aligned) {
+          const jumped = Math.abs(t - lastSampleT.current) > 0.07
+          if (!jumped && smoothStick.current) {
+            aligned = lerpAlignedPose(smoothStick.current, aligned, 0.38)
+          }
+          smoothStick.current = aligned
+        }
       }
     }
 
