@@ -755,7 +755,10 @@ export function VideoFrameCarousel({
           {fmt(0)}
         </Text>
         <Text allowFontScaling={false} style={styles.timeTextCenter}>
-          {playheadLabel ? `${playheadLabel} ${fmtTenths(playheadTimeMs)}` : fmt(playheadTimeMs)} - {selectionMs} ms
+          {playheadLabel
+            ? `${playheadLabel} ${fmtTenths(playheadTimeMs)}`
+            : fmt(playheadTimeMs)}{' '}
+          · {fmtSec(selectionMs)}
         </Text>
         <Text allowFontScaling={false} style={styles.timeText}>
           {fmt(durationMs)}

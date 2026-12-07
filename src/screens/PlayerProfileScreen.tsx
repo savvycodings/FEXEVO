@@ -1,0 +1,285 @@
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native'
+import { StatusBar } from 'expo-status-bar'
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native'
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useTranslation } from 'react-i18next'
+import { ThemeContext } from '../context'
+import { Header } from '../components/Header'
+import { MainTabBarChrome } from '../components/MainTabBarChrome'
+import {
+  CoachPublicProfileContent,
+  type PublicMediaThumb,
+} from '../components/CoachPublicProfileContent'
+import { GlowButton, UI } from '../components/ui'
+import { authClient } from '../lib/auth-client'
+import { DOMAIN } from '../../constants'
+import { getDemoFriend, isDemoFriendId } from '../lib/demoFriends'
+import {
+  acceptRequest,
+  cancelRequest,
+  fetchRelationship,
+  sendFriendRequest,
+  unfriend,
+  type RelationshipStatus,
+} from '../lib/friendsApi'
+import {
+  fetchPlayerRecentVideos,
+  fetchPublicPlayerProfile,
+} from '../lib/leaderboardPlayerApi'
+import { resolveUploadUrl } from '../lib/mediaUrl'
+import type { MainStackParamList } from '../navigation/types'
+
+type Nav = NativeStackNavigationProp<MainStackParamList, 'PlayerProfile'>
+type Route = RouteProp<MainStackParamList, 'PlayerProfile'>
+
+const API_ROOT = DOMAIN.replace(/\/+$/, '')
+
+function videoUri(path: string): string {
+  if (path.startsWith('http')) return path
+  return `${API_ROOT}${path.startsWith('/') ? path : `/${path}`}`
+}
+
+export function PlayerProfileScreen() {
+  const { t } = useTranslation()
+  const navigation = useNavigation<Nav>()
+  const route = useRoute<Route>()
+  const insets = useSafeAreaInsets()
+  const { theme } = useContext(ThemeContext)
+  const { width: winW } = useWindowDimensions()
+  const styles = useMemo(() => getStyles(theme), [theme])
+  const { data: session } = authClient.useSession()
+  const viewerId = (session as { user?: { id?: string } } | null)?.user?.id ?? null
+
+  const { userId, name: paramName, imageUri: paramImage, areaLocation: paramArea } = route.params
+  const isDemo = isDemoFriendId(userId)
+  const demo = isDemo ? getDemoFriend(userId) : undefined
+  const isSelf = viewerId != null && viewerId === userId
+
+  const [loading, setLoading] = useState(!isDemo)
+  const [displayName, setDisplayName] = useState(paramName ?? demo?.name ?? 'Player')
+  const [imageUri, setImageUri] = useState(paramImage ?? demo?.imageUri ?? null)
+  const [areaLocation, setAreaLocation] = useState(paramArea ?? demo?.areaLocation ?? null)
+  const [headline, setHeadline] = useState(demo ? 'Player' : 'Player')
+  const [level, setLevel] = useState<string | null>(demo ? String(demo.scores.overall) : null)
+  const [about, setAbout] = useState<string | null>(
+    demo ? t('inviteExtra.demoAbout', { name: demo.name.split(' ')[0] }) : null,
+  )
+  const [totalXp, setTotalXp] = useState(0)
+  const [media, setMedia] = useState<PublicMediaThumb[]>([])
+  const [friendStatus, setFriendStatus] = useState<RelationshipStatus | null>(isDemo ? 'none' : null)
+  const [requestId, setRequestId] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+
+  const horizontalPad = Math.max(20, insets.left, insets.right)
+  const contentWidth = Math.max(280, winW - horizontalPad * 2)
+
+  const loadRelationship = useCallback(async () => {
+    if (isSelf || isDemo) return
+    try {
+      const rel = await fetchRelationship(userId)
+      setFriendStatus(rel.status)
+      setRequestId(rel.requestId)
+    } catch {
+      setFriendStatus('none')
+    }
+  }, [isDemo, isSelf, userId])
+
+  useEffect(() => {
+    if (isDemo) {
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    ;(async () => {
+      setLoading(true)
+      try {
+        const [profile, videos] = await Promise.all([
+          fetchPublicPlayerProfile(userId),
+          fetchPlayerRecentVideos(userId, 3),
+        ])
+        if (cancelled) return
+        if (profile) {
+          setDisplayName(profile.user.name || paramName || 'Player')
+          setImageUri(resolveUploadUrl(profile.user.image) ?? paramImage ?? null)
+          setAreaLocation(profile.profile.areaLocation?.trim() || paramArea || null)
+          setHeadline(profile.profile.headline || 'Player')
+          setLevel(profile.profile.level?.trim() || null)
+          setAbout(profile.profile.about?.trim() || null)
+          setTotalXp(profile.totalXp ?? 0)
+        }
+        setMedia(
+          videos.map((v) => ({
+            id: v.analysisId,
+            uri: videoUri(v.videoPath),
+            kind: 'video' as const,
+          })),
+        )
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    void loadRelationship()
+    return () => {
+      cancelled = true
+    }
+  }, [isDemo, loadRelationship, paramArea, paramImage, paramName, userId])
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 2800)
+  }, [])
+
+  const following = friendStatus === 'friends' || friendStatus === 'outgoing_pending'
+
+  const onFollowPress = useCallback(async () => {
+    if (isSelf) return
+    if (isDemo) {
+      showToast(t('inviteExtra.demoFollowHint'))
+      setFriendStatus((s) => (s === 'friends' ? 'none' : 'friends'))
+      return
+    }
+    if (busy || friendStatus == null) return
+    setBusy(true)
+    try {
+      if (friendStatus === 'none') {
+        const r = await sendFriendRequest(userId)
+        setRequestId(r.requestId)
+        setFriendStatus(r.status === 'accepted' ? 'friends' : 'outgoing_pending')
+      } else if (friendStatus === 'incoming_pending' && requestId) {
+        await acceptRequest(requestId)
+        setFriendStatus('friends')
+      } else if (friendStatus === 'outgoing_pending' && requestId) {
+        await cancelRequest(requestId)
+        setFriendStatus('none')
+        setRequestId(null)
+      } else if (friendStatus === 'friends') {
+        await unfriend(userId)
+        setFriendStatus('none')
+      }
+    } catch {
+      showToast(t('inviteExtra.friendActionFailed'))
+      await loadRelationship()
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, friendStatus, isDemo, isSelf, loadRelationship, requestId, showToast, t, userId])
+
+  const onMessagePress = useCallback(() => {
+    if (friendStatus !== 'friends') {
+      showToast(t('inviteExtra.messageNeedFriend'))
+      return
+    }
+    showToast(t('inviteExtra.messageComingSoon'))
+  }, [friendStatus, showToast, t])
+
+  const screenBg = theme.backgroundColor ?? UI.pageBg
+
+  return (
+    <View style={[styles.root, { backgroundColor: screenBg }]}>
+      <StatusBar style="light" />
+      <Header
+        flatOverlay
+        onBackPress={() => navigation.goBack()}
+        onProPress={() => navigation.navigate('ProSubscription')}
+        onSettingsPress={() => navigation.navigate('ProfileSettings')}
+        onNotificationsPress={() => navigation.navigate('Notifications')}
+      />
+      {loading ? (
+        <ActivityIndicator style={{ marginTop: 40 }} color={UI.accent} />
+      ) : (
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPad }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <CoachPublicProfileContent
+            variant="player"
+            name={displayName}
+            roleLabel={headline}
+            location={areaLocation}
+            imageUri={imageUri}
+            yearsExp={level ?? (totalXp > 0 ? String(totalXp) : '—')}
+            yearsExpLabel={level ? t('inviteExtra.playerLevelStat') : t('inviteExtra.playerXpStat')}
+            followerCountLabel="—"
+            followingCountLabel="—"
+            ratingLabel=""
+            about={about}
+            media={media}
+            reviewCount={0}
+            averageRating={null}
+            latestReview={null}
+            following={following}
+            hideSocialActions={isSelf}
+            onFollowPress={() => void onFollowPress()}
+            onMessagePress={onMessagePress}
+            onBookPress={() => undefined}
+            contentWidth={contentWidth}
+          />
+
+          {!isSelf ? (
+            <View style={styles.compareWrap}>
+              <GlowButton
+                label={t('inviteExtra.compareScoresCta')}
+                onPress={() =>
+                  navigation.navigate('FriendCompare', {
+                    friendUserId: userId,
+                    friendName: displayName,
+                    friendImageUri: imageUri,
+                    friendAreaLocation: areaLocation,
+                  })
+                }
+                arrow
+                variant="accent"
+                radius={UI.radiusCard}
+              />
+            </View>
+          ) : null}
+        </ScrollView>
+      )}
+      {toast ? (
+        <View style={styles.toast} accessibilityRole="alert">
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      ) : null}
+      <MainTabBarChrome />
+    </View>
+  )
+}
+
+function getStyles(theme: { semiBoldFont?: string; regularFont?: string }) {
+  return StyleSheet.create({
+    root: { flex: 1 },
+    scroll: { flex: 1 },
+    content: { paddingTop: 8, paddingBottom: 28 },
+    compareWrap: { marginTop: 16 },
+    toast: {
+      position: 'absolute',
+      left: 20,
+      right: 20,
+      bottom: 110,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+      borderRadius: 14,
+      backgroundColor: UI.cardBg,
+      borderWidth: 1,
+      borderColor: UI.cardBorder,
+    },
+    toastText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontFamily: theme.regularFont,
+      textAlign: 'center',
+    },
+  })
+}

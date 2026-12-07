@@ -35,6 +35,9 @@ import {
   StudentSentVideoScreen,
   AdminMembersScreen,
   InviteFriendScreen,
+  FriendCompareScreen,
+  DiscoverPeopleScreen,
+  PlayerProfileScreen,
   ClubDetailScreen,
   CoachDetailScreen,
   CoachDetailView,
@@ -504,12 +507,13 @@ function MainTabsLayoutInner({
 
   useEffect(() => watchPendingMagicShots(), [])
 
-  const headerSearchLeft = activeTabName === 'You'
   const aiCoachFlowActive = useAiCoachFlowActive()
   const shellHeaderOverride = useShellHeaderOverride()
   // Logo only on the AI Coach home; the upload flow (picker → Set Clip → results) shows the profile header.
   const coachHomeHeader =
     !viewerIsCoach && (activeTabName == null || activeTabName === 'AICoach') && !aiCoachFlowActive
+  // Same magnifying-glass slot as You / Progress — home + You both open InviteSearch.
+  const headerSearchLeft = activeTabName === 'You' || coachHomeHeader
 
   const { width: winW } = useWindowDimensions()
   /** Padding inside tab bar above home indicator — must fit inside explicit height below */
@@ -775,6 +779,9 @@ function AuthenticatedStack() {
         layout={screenEntranceLayout}
       />
       <Stack.Screen name="FriendRequestDetail" component={FriendRequestDetailScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="FriendCompare" component={FriendCompareScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="DiscoverPeople" component={DiscoverPeopleScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="PlayerProfile" component={PlayerProfileScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="ClubDetail" component={ClubDetailScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="LeaderboardPlayer" component={MainStackLeaderboardPlayerScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="CountryRanking" component={CountryRankingScreen} layout={screenEntranceLayout} />

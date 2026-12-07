@@ -39,6 +39,16 @@ export type TrimClipPreviewProps = {
   selectionStartMs: number
   selectionEndMs: number
   style?: ViewStyle
+  /**
+   * How the video fills the bordered frame.
+   * Default `contain` (technique Set Clip). Use `cover` to avoid letterbox bars (body scan).
+   */
+  resizeMode?: ResizeMode
+  /**
+   * `full` = Set Clip chrome (step ±0.1s, play, 0.5x preview).
+   * `playPause` = single play/pause for body-scan review.
+   */
+  controlsVariant?: 'full' | 'playPause'
   onNaturalSize?: (size: { w: number; h: number }) => void
   onDurationMs?: (durationMs: number) => void
   /** Fired while playing or after seek; parent syncs carousel playhead. */
@@ -54,6 +64,8 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
       selectionStartMs,
       selectionEndMs,
       style,
+      resizeMode = ResizeMode.CONTAIN,
+      controlsVariant = 'full',
       onNaturalSize,
       onDurationMs,
       onPositionMsChange,
@@ -68,6 +80,7 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
     const rateRef = useRef(1)
     const positionEmitRafRef = useRef<number | null>(null)
     const lastEmittedPosRef = useRef(-1)
+    const lastReportedDurationRef = useRef(0)
 
     const [isReady, setIsReady] = useState(false)
     const [isPlaying, setIsPlaying] = useState(false)
@@ -113,6 +126,7 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
       setIsPlaying(false)
       loopActiveRef.current = false
       setPositionMs(0)
+      lastReportedDurationRef.current = 0
     }, [videoUri])
 
     const seekMs = useCallback(
@@ -151,29 +165,43 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
     const playSelectionLoop = useCallback(
       async (startMs: number, endMs: number, rate = 1) => {
         const ref = videoRef.current
-        if (!ref || !isReady) return
+        if (!ref) return
         const lo = Math.min(startMs, endMs)
         const hi = Math.max(startMs, endMs)
+        if (!(hi > lo)) return
         loopRangeRef.current = { startMs: lo, endMs: hi }
         loopActiveRef.current = true
         rateRef.current = rate
         setPlayingRate(rate)
         try {
+          // Seek first, then play — bundling rate into setStatusAsync is flaky on Android.
           await ref.setStatusAsync({
             positionMillis: lo,
-            shouldPlay: true,
-            rate,
+            shouldPlay: false,
             isMuted: true,
+          })
+          if (rate !== 1) {
+            try {
+              await ref.setRateAsync(rate, true)
+            } catch {
+              /* some Android builds reject non-1 rates; still try play */
+            }
+          }
+          await ref.setStatusAsync({
+            shouldPlay: true,
+            isMuted: true,
+            progressUpdateIntervalMillis: 50,
           })
           setPositionMs(lo)
           setIsPlaying(true)
+          setIsReady(true)
           emitPosition(lo)
         } catch {
           loopActiveRef.current = false
           setIsPlaying(false)
         }
       },
-      [isReady, emitPosition]
+      [emitPosition]
     )
 
     useImperativeHandle(
@@ -196,7 +224,11 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
         }
 
         if (typeof status.durationMillis === 'number' && status.durationMillis > 0) {
-          onDurationMs?.(status.durationMillis)
+          // Avoid spamming parents on every tick — they often setState and interrupt play.
+          if (Math.abs(status.durationMillis - lastReportedDurationRef.current) >= 250) {
+            lastReportedDurationRef.current = status.durationMillis
+            onDurationMs?.(status.durationMillis)
+          }
         }
 
         if (status.isLoaded && 'naturalSize' in status) {
@@ -278,15 +310,19 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
                 style={styles.video}
                 // Web: expo-av sizes the <video> to its intrinsic ratio unless told to fill.
                 videoStyle={{ width: '100%', height: '100%' }}
-                resizeMode={ResizeMode.CONTAIN}
+                resizeMode={resizeMode}
                 shouldPlay={false}
                 isMuted
                 useNativeControls={false}
+                progressUpdateIntervalMillis={50}
                 onReadyForDisplay={(e) => {
                   const ns = e.naturalSize
                   if (ns?.width > 0 && ns?.height > 0) {
                     onNaturalSize?.({ w: ns.width, h: ns.height })
                   }
+                  setIsReady(true)
+                }}
+                onLoad={() => {
                   setIsReady(true)
                 }}
                 onPlaybackStatusUpdate={handlePlaybackStatus}
@@ -303,52 +339,72 @@ export const TrimClipPreview = forwardRef<TrimClipPreviewHandle, TrimClipPreview
           </View>
         </View>
 
-        <View style={styles.controls}>
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={() => void stepBy(-STEP_MS)}
-            hitSlop={10}
-            accessibilityLabel={t('techniqueExtra.stepBack')}
-          >
-            <Ionicons name="play-skip-back" size={22} color={CONTROL_ICON} />
-          </TouchableOpacity>
+        {controlsVariant === 'playPause' ? (
+          <View style={styles.controlsSimple}>
+            <TouchableOpacity
+              style={styles.playPauseBtn}
+              onPress={() => void togglePlayAt(1)}
+              hitSlop={10}
+              accessibilityLabel={
+                playingNormal ? t('techniqueExtra.pausePreview') : t('techniqueExtra.playClip')
+              }
+              accessibilityRole="button"
+              testID="trim-play"
+            >
+              <Ionicons name={playingNormal ? 'pause' : 'play'} size={30} color={CONTROL_ICON} />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.controls}>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => void stepBy(-STEP_MS)}
+              hitSlop={10}
+              accessibilityLabel={t('techniqueExtra.stepBack')}
+            >
+              <Ionicons name="play-skip-back" size={22} color={CONTROL_ICON} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={() => void togglePlayAt(1)}
-            hitSlop={10}
-            accessibilityLabel={playingNormal ? t('techniqueExtra.pausePreview') : t('techniqueExtra.playClip')}
-            testID="trim-play"
-          >
-            <Ionicons name={playingNormal ? 'pause' : 'play'} size={30} color={CONTROL_ICON} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => void togglePlayAt(1)}
+              hitSlop={10}
+              accessibilityLabel={
+                playingNormal ? t('techniqueExtra.pausePreview') : t('techniqueExtra.playClip')
+              }
+              testID="trim-play"
+            >
+              <Ionicons name={playingNormal ? 'pause' : 'play'} size={30} color={CONTROL_ICON} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={() => void stepBy(STEP_MS)}
-            hitSlop={10}
-            accessibilityLabel={t('techniqueExtra.stepForward')}
-          >
-            <Ionicons name="play-skip-forward" size={22} color={CONTROL_ICON} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => void stepBy(STEP_MS)}
+              hitSlop={10}
+              accessibilityLabel={t('techniqueExtra.stepForward')}
+            >
+              <Ionicons name="play-skip-forward" size={22} color={CONTROL_ICON} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.previewClipBtn}
-            onPress={() => void togglePlayAt(PREVIEW_RATE)}
-            accessibilityRole="button"
-            accessibilityLabel={playingPreview ? t('techniqueExtra.pausePreview') : t('techniqueExtra.previewClip')}
-            testID="trim-preview-half"
-          >
-            {playingPreview ? (
-              <Ionicons name="pause" size={22} color={CONTROL_ICON} />
-            ) : (
-              <Text allowFontScaling={false} numberOfLines={1} style={styles.previewClipBtnText}>
-                {t('technique.setClipScreen.previewClip')}
-              </Text>
-            )}
-          </TouchableOpacity>
-
-        </View>
+            <TouchableOpacity
+              style={styles.previewClipBtn}
+              onPress={() => void togglePlayAt(PREVIEW_RATE)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                playingPreview ? t('techniqueExtra.pausePreview') : t('techniqueExtra.previewClip')
+              }
+              testID="trim-preview-half"
+            >
+              {playingPreview ? (
+                <Ionicons name="pause" size={22} color={CONTROL_ICON} />
+              ) : (
+                <Text allowFontScaling={false} numberOfLines={1} style={styles.previewClipBtnText}>
+                  {t('technique.setClipScreen.previewClip')}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
 
       </View>
     )
@@ -393,6 +449,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 14,
     gap: 8,
+  },
+  controlsSimple: {
+    marginTop: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playPauseBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    ...GLOW_SURFACE,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   iconBtn: {
     width: 48,

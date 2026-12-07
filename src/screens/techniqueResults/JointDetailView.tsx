@@ -196,11 +196,11 @@ function JointStage({
   }, [controls])
 
   return (
-    <View testID="joint-stage" style={[styles.stage, controls && styles.stageTall]}>
+    // Part cells are 1×1 hologram crops — match that so the photo fills the tile (no letterbox).
+    <View testID="joint-stage" style={[styles.stage, styles.stageSquare, controls && styles.stageTall]}>
       <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
         <Image
           source={imageUri ? { uri: imageUri } : PLACEHOLDER}
-          // Square cells in a tall stage — cover so the hologram fills the whole card.
           resizeMode="cover"
           style={[
             styles.fill,
@@ -733,18 +733,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#000814',
     overflow: 'hidden',
   },
+  /** Player joint close-up: hologram part cells are square. */
+  stageSquare: { aspectRatio: 1, minHeight: 0 },
   stageTall: { minHeight: 360, aspectRatio: 3 / 4 },
   stageFill: { flex: 1, width: '100%', minHeight: 360, aspectRatio: undefined },
   tag: {
     position: 'absolute',
-    top: 40,
-    right: 70,
+    // Inset from the expand control (top-right) so degrees stay on the photo.
+    top: 14,
+    right: 48,
     borderRadius: 8,
     borderWidth: 1.5,
     borderColor: YOU,
     backgroundColor: 'rgba(8, 12, 48, 0.85)',
     paddingHorizontal: 10,
     paddingVertical: 4,
+    zIndex: 2,
   },
   tagText: { color: YOU, fontSize: 20 },
   fullscreenBtn: {

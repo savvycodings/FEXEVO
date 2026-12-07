@@ -62,6 +62,13 @@ export type CoachPublicProfileContentProps = {
   following: boolean
   /** Hide Follow / Message / Book when the signed-in user is viewing their own profile. */
   hideSocialActions?: boolean
+  /**
+   * `player` drops PRO pill, ratings, Book, and Reviews; keeps Follow + Message + About + media.
+   * First stat label becomes Level (via `yearsExpLabel` override when provided).
+   */
+  variant?: 'coach' | 'player'
+  /** Override the first stats column label (default Years Exp / Level for player). */
+  yearsExpLabel?: string
   onFollowPress: () => void
   onMessagePress: () => void
   onBookPress: () => void
@@ -96,6 +103,8 @@ export function CoachPublicProfileContent({
   latestReview,
   following,
   hideSocialActions = false,
+  variant = 'coach',
+  yearsExpLabel,
   onFollowPress,
   onMessagePress,
   onBookPress,
@@ -108,10 +117,13 @@ export function CoachPublicProfileContent({
   const { t } = useTranslation()
   const styles = useMemo(() => getStyles(theme), [theme])
   const none = t('coachProfile.noneForNow')
+  const isPlayer = variant === 'player'
   const previewMedia = media.slice(0, 3)
   const thumbGap = 8
   /** Tile has 16px padding each side — keep thumbs inside the glowing card. */
   const thumbW = Math.max(72, (contentWidth - 32 - thumbGap * 2) / 3)
+  const firstStatLabel =
+    yearsExpLabel ?? (isPlayer ? t('inviteExtra.playerLevelStat') : t('coachProfile.yearsExp'))
 
   return (
     <View style={styles.wrap}>
@@ -131,21 +143,23 @@ export function CoachPublicProfileContent({
             >
               {name}
             </Text>
-            <View style={styles.proPill} accessibilityLabel="PRO">
-              <LinearGradient
-                colors={[...PRO_PILL_COLORS]}
-                locations={[...PRO_PILL_LOCS]}
-                start={{ x: 0.05, y: 0.15 }}
-                end={{ x: 0.95, y: 0.85 }}
-                style={StyleSheet.absoluteFillObject}
-              />
-              <Text
-                allowFontScaling={false}
-                style={[styles.proPillText, { fontFamily: theme.oswaldMedium }]}
-              >
-                PRO
-              </Text>
-            </View>
+            {isPlayer ? null : (
+              <View style={styles.proPill} accessibilityLabel="PRO">
+                <LinearGradient
+                  colors={[...PRO_PILL_COLORS]}
+                  locations={[...PRO_PILL_LOCS]}
+                  start={{ x: 0.05, y: 0.15 }}
+                  end={{ x: 0.95, y: 0.85 }}
+                  style={StyleSheet.absoluteFillObject}
+                />
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.proPillText, { fontFamily: theme.oswaldMedium }]}
+                >
+                  PRO
+                </Text>
+              </View>
+            )}
           </View>
           <Text style={styles.role}>{roleLabel}</Text>
           {location ? (
@@ -156,18 +170,20 @@ export function CoachPublicProfileContent({
               </Text>
             </View>
           ) : null}
-          <Pressable
-            style={styles.ratingRow}
-            onPress={() => onSeeAllReviews?.()}
-            disabled={!onSeeAllReviews}
-            hitSlop={{ top: 12, bottom: 12, left: 8, right: 12 }}
-            accessibilityRole="button"
-            accessibilityLabel={t('coachProfile.reviewsPageTitle')}
-            testID="coach-profile-open-reviews"
-          >
-            <CoachReviewStarsRow rating={averageRating ?? 0} size={14} gap={3} />
-            <Text style={styles.ratingText}>{ratingLabel}</Text>
-          </Pressable>
+          {isPlayer ? null : (
+            <Pressable
+              style={styles.ratingRow}
+              onPress={() => onSeeAllReviews?.()}
+              disabled={!onSeeAllReviews}
+              hitSlop={{ top: 12, bottom: 12, left: 8, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('coachProfile.reviewsPageTitle')}
+              testID="coach-profile-open-reviews"
+            >
+              <CoachReviewStarsRow rating={averageRating ?? 0} size={14} gap={3} />
+              <Text style={styles.ratingText}>{ratingLabel}</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -176,7 +192,7 @@ export function CoachPublicProfileContent({
           <Text style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
             {yearsExp}
           </Text>
-          <Text style={styles.statLabel}>{t('coachProfile.yearsExp')}</Text>
+          <Text style={styles.statLabel}>{firstStatLabel}</Text>
         </View>
         <View style={styles.statCol}>
           <Text
@@ -250,27 +266,29 @@ export function CoachPublicProfileContent({
             </Pressable>
           </View>
 
-          <Pressable
-            onPress={onBookPress}
-            style={styles.bookBtn}
-            accessibilityRole="button"
-            accessibilityLabel={t('coachProfile.bookSession')}
-          >
-            <LinearGradient
-              colors={[...NEON]}
-              locations={[...UI.gradientLocations]}
-              start={UI.gradientStart}
-              end={UI.gradientEnd}
-              style={styles.bookFill}
+          {isPlayer ? null : (
+            <Pressable
+              onPress={onBookPress}
+              style={styles.bookBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t('coachProfile.bookSession')}
             >
-              <Text
-                allowFontScaling={false}
-                style={[styles.bookLabel, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
+              <LinearGradient
+                colors={[...NEON]}
+                locations={[...UI.gradientLocations]}
+                start={UI.gradientStart}
+                end={UI.gradientEnd}
+                style={styles.bookFill}
               >
-                {t('coachProfile.bookSession')}
-              </Text>
-            </LinearGradient>
-          </Pressable>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.bookLabel, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
+                >
+                  {t('coachProfile.bookSession')}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+          )}
         </View>
       )}
 
@@ -325,63 +343,65 @@ export function CoachPublicProfileContent({
         )}
       </View>
 
-      <View style={styles.tile}>
-        <View style={styles.tileHead}>
-          <Image source={ICON_REVIEW_STAR} style={styles.tileIcon} resizeMode="contain" />
-          <Text style={[styles.tileTitle, { flex: 1 }]}>
-            {t('coachProfile.reviewsTitle', { count: reviewCount })}
-          </Text>
-          {reviewCount > 0 ? (
-            <Pressable onPress={onSeeAllReviews} hitSlop={8}>
-              <Text style={styles.seeAll}>{t('coachProfile.seeAll')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        {reviewCount > 0 && averageRating != null ? (
-          <View style={styles.reviewRow}>
-            <View style={styles.reviewScoreCol}>
-              <Text style={[styles.reviewScore, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
-                {averageRating.toFixed(1)}
-              </Text>
-              <CoachReviewStarsRow rating={averageRating} size={12} gap={2} />
-            </View>
-
-            <View style={styles.reviewDivider} />
-
-            {latestReview ? (
-              <View style={styles.reviewCard}>
-                <View style={styles.reviewAuthorRow}>
-                  <View style={styles.reviewAvatarRing}>
-                    <Image
-                      source={
-                        latestReview.authorImageUri
-                          ? { uri: latestReview.authorImageUri }
-                          : DEFAULT_PROFILE_PICTURE
-                      }
-                      style={styles.reviewAvatar}
-                    />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={styles.reviewNameWhen}>
-                      <Text style={styles.reviewAuthor} numberOfLines={1}>
-                        {latestReview.authorName}
-                      </Text>
-                      <Text style={styles.reviewWhen}>{latestReview.whenLabel}</Text>
-                    </View>
-                    <CoachReviewStarsRow rating={latestReview.stars} size={11} gap={2} />
-                  </View>
-                </View>
-                <Text style={styles.reviewBody}>{latestReview.body}</Text>
-              </View>
-            ) : (
-              <Text style={[styles.tileEmpty, { flex: 1 }]}>{none}</Text>
-            )}
+      {isPlayer ? null : (
+        <View style={styles.tile}>
+          <View style={styles.tileHead}>
+            <Image source={ICON_REVIEW_STAR} style={styles.tileIcon} resizeMode="contain" />
+            <Text style={[styles.tileTitle, { flex: 1 }]}>
+              {t('coachProfile.reviewsTitle', { count: reviewCount })}
+            </Text>
+            {reviewCount > 0 ? (
+              <Pressable onPress={onSeeAllReviews} hitSlop={8}>
+                <Text style={styles.seeAll}>{t('coachProfile.seeAll')}</Text>
+              </Pressable>
+            ) : null}
           </View>
-        ) : (
-          <Text style={styles.tileEmpty}>{none}</Text>
-        )}
-      </View>
+
+          {reviewCount > 0 && averageRating != null ? (
+            <View style={styles.reviewRow}>
+              <View style={styles.reviewScoreCol}>
+                <Text style={[styles.reviewScore, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
+                  {averageRating.toFixed(1)}
+                </Text>
+                <CoachReviewStarsRow rating={averageRating} size={12} gap={2} />
+              </View>
+
+              <View style={styles.reviewDivider} />
+
+              {latestReview ? (
+                <View style={styles.reviewCard}>
+                  <View style={styles.reviewAuthorRow}>
+                    <View style={styles.reviewAvatarRing}>
+                      <Image
+                        source={
+                          latestReview.authorImageUri
+                            ? { uri: latestReview.authorImageUri }
+                            : DEFAULT_PROFILE_PICTURE
+                        }
+                        style={styles.reviewAvatar}
+                      />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <View style={styles.reviewNameWhen}>
+                        <Text style={styles.reviewAuthor} numberOfLines={1}>
+                          {latestReview.authorName}
+                        </Text>
+                        <Text style={styles.reviewWhen}>{latestReview.whenLabel}</Text>
+                      </View>
+                      <CoachReviewStarsRow rating={latestReview.stars} size={11} gap={2} />
+                    </View>
+                  </View>
+                  <Text style={styles.reviewBody}>{latestReview.body}</Text>
+                </View>
+              ) : (
+                <Text style={[styles.tileEmpty, { flex: 1 }]}>{none}</Text>
+              )}
+            </View>
+          ) : (
+            <Text style={styles.tileEmpty}>{none}</Text>
+          )}
+        </View>
+      )}
     </View>
   )
 }

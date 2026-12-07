@@ -28,9 +28,11 @@ import { ThemeContext } from "../context";
 import { Header } from "../components/Header";
 import { MainTabBarChrome } from "../components/MainTabBarChrome";
 import { PersonCard } from "../components/PersonCard";
-import { GlowButton, SegmentedToggle, UI } from "../components/ui";
+import { FriendsSpillCarousel } from "../components/FriendsSpillCarousel";
+import { GlowButton, UI } from "../components/ui";
 import { useSessionData } from "../context/SessionDataContext";
-import { PillChip } from "./progress/SegmentedPills";
+import { withDemoFriends } from "../lib/demoFriends";
+import { PillChip, SegmentedPills } from "./progress/SegmentedPills";
 import { COACH_SPECIALTY_KEYS, specialtyI18nKey, type CoachSpecialtyKey } from "../lib/coachSpecialties";
 import { findCountry } from "../lib/countries";
 import {
@@ -100,7 +102,7 @@ export function InviteFriendScreen() {
   const { theme } = useContext(ThemeContext);
   const { width: winW } = useWindowDimensions();
   const styles = useMemo(() => getStyles(theme), [theme]);
-  const { profileAreaLocation } = useSessionData();
+  const { profileAreaLocation, overallPillarScore } = useSessionData();
 
   const [segment, setSegment] = useState<InviteSegment>("friends");
   const [friendsView, setFriendsView] = useState<FriendsView>(route.params?.friendsView ?? "mine");
@@ -170,10 +172,40 @@ export function InviteFriendScreen() {
     });
   }, [coaches, query, coachFilter, coachSpecialty, myCountry, sort]);
 
+  /** Real friends plus a few demo faces when the list is thin, so the spill always has content. */
+  const displayFriends = useMemo(() => (friends == null ? null : withDemoFriends(friends)), [friends]);
+
   const visibleFriends = useMemo(() => {
-    if (friends == null) return null;
-    return friends.filter((f) => matchesQuery(query, [f.name, f.username, f.areaLocation]));
-  }, [friends, query]);
+    if (displayFriends == null) return null;
+    return displayFriends.filter((f) => matchesQuery(query, [f.name, f.username, f.areaLocation]));
+  }, [displayFriends, query]);
+
+  const openPlayerProfile = useCallback(
+    (f: Friend) => {
+      if (f.relation === "coach") {
+        navigation.navigate("CoachDetail", {
+          coachId: f.id,
+          coachName: f.name,
+          coachImageUri: f.imageUri,
+        });
+        return;
+      }
+      navigation.navigate("PlayerProfile", {
+        userId: f.id,
+        name: f.name,
+        imageUri: f.imageUri,
+        areaLocation: f.areaLocation,
+      });
+    },
+    [navigation],
+  );
+
+  const FRIENDS_PAGE_SIZE = 5;
+  const [friendsPage, setFriendsPage] = useState(0);
+
+  useEffect(() => {
+    setFriendsPage(0);
+  }, [query]);
 
   const clubCities = useMemo(() => {
     const set = new Set<string>();
@@ -633,6 +665,29 @@ export function InviteFriendScreen() {
     </View>
   );
 
+  const friendsSpill =
+    segment === "friends" && friendsView === "mine" && displayFriends != null ? (
+      <FriendsSpillCarousel
+        friends={displayFriends}
+        onPressFriend={openPlayerProfile}
+        onPressDiscover={() => navigation.navigate("DiscoverPeople")}
+        myScore={overallPillarScore}
+      />
+    ) : null;
+
+  const friendsPageCount =
+    visibleFriends == null ? 0 : Math.max(1, Math.ceil(visibleFriends.length / FRIENDS_PAGE_SIZE));
+  const pagedFriends =
+    visibleFriends == null
+      ? null
+      : visibleFriends.slice(friendsPage * FRIENDS_PAGE_SIZE, friendsPage * FRIENDS_PAGE_SIZE + FRIENDS_PAGE_SIZE);
+
+  useEffect(() => {
+    if (friendsPage > 0 && friendsPage >= friendsPageCount) {
+      setFriendsPage(Math.max(0, friendsPageCount - 1));
+    }
+  }, [friendsPage, friendsPageCount]);
+
   const friendsBody =
     friendsView === "requests" ? (
       requestsBody
@@ -640,11 +695,13 @@ export function InviteFriendScreen() {
       <ActivityIndicator style={styles.listLoading} color={UI.accent} />
     ) : visibleFriends.length === 0 ? (
       <Text style={styles.emptyListText}>
-        {friends != null && friends.length === 0 ? t("inviteExtra.noFriends") : t("inviteExtra.noFriendsMatch")}
+        {friends != null && friends.length === 0
+          ? t("inviteExtra.noFriends")
+          : t("inviteExtra.noFriendsMatch")}
       </Text>
     ) : (
       <View style={styles.cardList}>
-        {visibleFriends.map((f) => (
+        {(pagedFriends ?? []).map((f) => (
           <PersonCard
             key={f.id}
             name={f.name}
@@ -658,18 +715,38 @@ export function InviteFriendScreen() {
             }
             location={f.areaLocation}
             verified={f.relation === "coach"}
-            onPress={
-              f.relation === "coach"
-                ? () =>
-                    navigation.navigate("CoachDetail", {
-                      coachId: f.id,
-                      coachName: f.name,
-                      coachImageUri: f.imageUri,
-                    })
-                : undefined
-            }
+            onPress={() => openPlayerProfile(f)}
           />
         ))}
+        {friendsPageCount > 1 ? (
+          <View style={styles.pager}>
+            <TouchableOpacity
+              onPress={() => setFriendsPage((p) => Math.max(0, p - 1))}
+              disabled={friendsPage <= 0}
+              style={[styles.pagerBtn, friendsPage <= 0 && styles.pagerBtnDisabled]}
+              accessibilityRole="button"
+              accessibilityLabel={t("inviteExtra.pagerPrev")}
+            >
+              <Ionicons name="chevron-back" size={18} color={friendsPage <= 0 ? UI.textMuted : "#FFFFFF"} />
+            </TouchableOpacity>
+            <Text allowFontScaling={false} style={styles.pagerLabel}>
+              {t("inviteExtra.pagerLabel", { page: friendsPage + 1, total: friendsPageCount })}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setFriendsPage((p) => Math.min(friendsPageCount - 1, p + 1))}
+              disabled={friendsPage >= friendsPageCount - 1}
+              style={[styles.pagerBtn, friendsPage >= friendsPageCount - 1 && styles.pagerBtnDisabled]}
+              accessibilityRole="button"
+              accessibilityLabel={t("inviteExtra.pagerNext")}
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={friendsPage >= friendsPageCount - 1 ? UI.textMuted : "#FFFFFF"}
+              />
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
     );
 
@@ -773,50 +850,57 @@ export function InviteFriendScreen() {
       >
         <ScrollView
           style={[styles.scroll, { backgroundColor: screenBg }]}
-          contentContainerStyle={[styles.scrollContent, { paddingTop: 12, paddingBottom: 24 }]}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: 12,
+              paddingBottom: segment === "friends" && friendsView === "mine" ? 120 : 24,
+            },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           keyboardDismissMode="on-drag"
         >
-          <View style={styles.segmentRow}>
-            {(
-              [
-                { key: "friends" as const, label: t("invite.friends") },
-                { key: "coaches" as const, label: t("invite.coaches") },
-                { key: "clubs" as const, label: t("invite.clubs") },
-              ] as const
-            ).map(({ key, label }) => (
-              <Pill
-                key={key}
-                label={label}
-                active={segment === key}
-                onPress={() => onSegment(key)}
-                style={styles.segmentPill}
-                textStyle={styles.segmentLabel}
-                role="tab"
-                testID={TEST_IDS.inviteSegment(key)}
-              />
-            ))}
-          </View>
+          <SegmentedPills<InviteSegment>
+            variant="flat"
+            options={[
+              { key: "friends", label: t("invite.friends"), testID: TEST_IDS.inviteSegment("friends") },
+              { key: "coaches", label: t("invite.coaches"), testID: TEST_IDS.inviteSegment("coaches") },
+              { key: "clubs", label: t("invite.clubs"), testID: TEST_IDS.inviteSegment("clubs") },
+            ]}
+            value={segment}
+            onChange={onSegment}
+            fontFamily={theme.mediumFont}
+            activeFontFamily={theme.semiBoldFont}
+            style={styles.segmentTrack}
+          />
 
           {segment === "friends" ? (
-            <View style={styles.subTabs}>
-              <SegmentedToggle<FriendsView>
-                options={[
-                  { value: "mine", label: t("inviteExtra.myFriends"), testID: "friends-mine-tab" },
-                  { value: "requests", label: t("inviteExtra.requests"), badge: pendingCount + pendingClubCount, testID: "friends-requests-tab" },
-                  { value: "ranking", label: t("inviteExtra.ranking"), testID: "friends-ranking-tab" },
-                ]}
-                value={friendsView}
-                onChange={onFriendsView}
-              />
-            </View>
+            <SegmentedPills<FriendsView>
+              variant="flat"
+              nested
+              options={[
+                { key: "mine", label: t("inviteExtra.myFriends"), testID: "friends-mine-tab" },
+                {
+                  key: "requests",
+                  label: t("inviteExtra.requests"),
+                  badge: pendingCount + pendingClubCount > 0 ? pendingCount + pendingClubCount : undefined,
+                  testID: "friends-requests-tab",
+                },
+                { key: "ranking", label: t("inviteExtra.ranking"), testID: "friends-ranking-tab" },
+              ]}
+              value={friendsView}
+              onChange={onFriendsView}
+              fontFamily={theme.mediumFont}
+              activeFontFamily={theme.semiBoldFont}
+              style={styles.subTabs}
+            />
           ) : null}
 
           {segment === "friends" && friendsView !== "mine" ? null : (
           <View style={styles.searchRow}>
             <View style={styles.searchWrap}>
-              <Ionicons name="search-outline" size={20} color={UI.textMuted} />
+              <Ionicons name="search-outline" size={18} color={UI.textMuted} />
               <TextInput
                 style={styles.searchInput}
                 value={query}
@@ -834,7 +918,7 @@ export function InviteFriendScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={t("inviteExtra.clearSearch")}
                 >
-                  <Ionicons name="close-circle" size={20} color={UI.textMuted} />
+                  <Ionicons name="close-circle" size={18} color={UI.textMuted} />
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -846,7 +930,7 @@ export function InviteFriendScreen() {
               accessibilityLabel={t("inviteExtra.filters")}
               disabled={segment !== "coaches"}
             >
-              <Ionicons name="filter" size={22} color={segment === "coaches" ? "#FFFFFF" : UI.textMuted} />
+              <Ionicons name="filter" size={18} color={segment === "coaches" ? "#FFFFFF" : UI.textMuted} />
             </TouchableOpacity>
           </View>
           )}
@@ -950,7 +1034,10 @@ export function InviteFriendScreen() {
               onFindClub={() => onSegment("clubs")}
             />
           ) : (
-            friendsBody
+            <>
+              {friendsSpill}
+              {friendsBody}
+            </>
           )}
         </ScrollView>
         {toast ? (
@@ -960,12 +1047,13 @@ export function InviteFriendScreen() {
           </View>
         ) : null}
         {segment === "friends" && friendsView === "mine" ? (
-          <View style={styles.footer}>
+          <View style={styles.footer} pointerEvents="box-none">
             <GlowButton
               label={t("invite.inviteFriend")}
               onPress={() => void onInvitePress()}
               leadingIcon="person-add"
               arrow
+              variant="accent"
               radius={UI.radiusCard}
             />
           </View>
@@ -1231,39 +1319,26 @@ function getStyles(theme: {
       paddingHorizontal: 20,
       paddingBottom: 32,
     },
-    segmentRow: {
-      flexDirection: "row",
-      gap: 8,
-    },
-    segmentPill: {
-      flex: 1,
-      height: 50,
-      borderRadius: 999,
-      borderWidth: 1,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    segmentLabel: {
-      fontFamily: theme.mediumFont ?? "System",
-      fontSize: 16,
+    segmentTrack: {
+      marginTop: 0,
     },
     subTabs: {
-      marginTop: 14,
+      marginTop: 10,
     },
     searchRow: {
-      marginTop: 16,
+      marginTop: 12,
       flexDirection: "row",
       alignItems: "center",
-      gap: 10,
+      gap: 8,
     },
     searchWrap: {
       flex: 1,
       flexDirection: "row",
       alignItems: "center",
-      gap: 15,
-      height: 50,
-      paddingVertical: 10,
-      paddingHorizontal: 20,
+      gap: 10,
+      height: 42,
+      paddingVertical: 8,
+      paddingHorizontal: 14,
       borderRadius: 999,
       borderWidth: 1,
       borderColor: UI.trackBorder,
@@ -1273,16 +1348,16 @@ function getStyles(theme: {
       flex: 1,
       minWidth: 0,
       fontFamily: theme.regularFont ?? "System",
-      fontSize: 13,
+      fontSize: 12,
       color: "#FFFFFF",
       paddingVertical: 0,
       // The field's pill border is the focus cue; drop the browser's outline.
       ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
     },
     filterBtn: {
-      width: 54,
-      height: 54,
-      borderRadius: 27,
+      width: 42,
+      height: 42,
+      borderRadius: 21,
       borderWidth: 1,
       borderColor: UI.trackBorder,
       backgroundColor: "rgba(0, 10, 30, 0.6)",
@@ -1351,6 +1426,33 @@ function getStyles(theme: {
       marginTop: 16,
       gap: 12,
     },
+    pager: {
+      marginTop: 8,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 16,
+    },
+    pagerBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: UI.trackBorder,
+      backgroundColor: "rgba(0, 10, 30, 0.55)",
+    },
+    pagerBtnDisabled: {
+      opacity: 0.45,
+    },
+    pagerLabel: {
+      color: "#FFFFFF",
+      fontSize: 13,
+      fontFamily: theme.mediumFont ?? "System",
+      minWidth: 72,
+      textAlign: "center",
+    },
     listLoading: {
       marginTop: 32,
     },
@@ -1407,7 +1509,7 @@ function getStyles(theme: {
       position: "absolute",
       left: 20,
       right: 20,
-      bottom: 110,
+      bottom: 24,
       flexDirection: "row",
       alignItems: "center",
       gap: 8,
@@ -1425,9 +1527,14 @@ function getStyles(theme: {
       fontSize: 14,
     },
     footer: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
       paddingHorizontal: 20,
       paddingTop: 8,
-      paddingBottom: 96,
+      paddingBottom: 28,
+      backgroundColor: "transparent",
     },
     clubCard: {
       borderRadius: 20,
