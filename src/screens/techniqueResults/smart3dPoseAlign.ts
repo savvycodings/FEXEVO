@@ -48,6 +48,49 @@ function okWorld(p: WorldLandmarkPoint | undefined): p is WorldLandmarkPoint {
   return Boolean(p) && Number.isFinite(p!.x) && Number.isFinite(p!.y) && Number.isFinite(p!.z)
 }
 
+/** Analyzer depth_prior, or synthesize from landmark z + world z for older analyses. */
+function depthPriorZ(row: PoseFrameRow, name: string): number | null {
+  const prior = row.depth_prior?.[name]
+  if (prior && Number.isFinite(prior.z)) return prior.z
+  const imgZ = row.landmarks[name]?.z
+  const wrZ = row.world?.[name]?.z
+  if (typeof imgZ === 'number' && Number.isFinite(imgZ) && typeof wrZ === 'number' && Number.isFinite(wrZ)) {
+    return 0.55 * imgZ + 0.45 * wrZ
+  }
+  if (typeof imgZ === 'number' && Number.isFinite(imgZ)) return imgZ
+  if (typeof wrZ === 'number' && Number.isFinite(wrZ)) return wrZ
+  return null
+}
+
+/**
+ * Stretch a foreshortened parent→child segment toward `targetLen`.
+ * If the segment is mostly collapsed in the image plane, bias the extension into
+ * `fwd` (depth) so knees go *back* (athletic crouch) instead of folding into a sit.
+ */
+function restoreSegmentLength(
+  parent: THREE.Vector3,
+  child: THREE.Vector3,
+  targetLen: number,
+  fwd: THREE.Vector3,
+  up: THREE.Vector3
+) {
+  if (!(targetLen > 1e-4)) return
+  const d = child.clone().sub(parent)
+  const len = d.length()
+  if (len < 1e-6) {
+    // No direction — place child down+back relative to parent.
+    child.copy(parent).addScaledVector(up, -targetLen * 0.75).addScaledVector(fwd, -targetLen * 0.35)
+    return
+  }
+  if (len >= targetLen * 0.88) return
+  const dir = d.multiplyScalar(1 / len)
+  // Mix current direction with a crouch-friendly down+back when highly collapsed.
+  const collapse = 1 - len / targetLen
+  const prefer = up.clone().multiplyScalar(-0.7).addScaledVector(fwd, -0.55).normalize()
+  dir.lerp(prefer, collapse * 0.55).normalize()
+  child.copy(parent).addScaledVector(dir, targetLen)
+}
+
 function okImg(p: LandmarkPoint | undefined): p is LandmarkPoint {
   return Boolean(p) && Number.isFinite(p!.x) && Number.isFinite(p!.y) && (p!.visibility ?? 1) >= 0.25
 }
@@ -57,9 +100,10 @@ function gatherImage(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
   for (const name of JOINTS) {
     const p = row.landmarks[name]
     if (!okImg(p)) continue
-    // Image XY is the silhouette the student sees; mild MP z keeps elbows/knees from
-    // collapsing into a flat cardboard cutout without inventing a jumping-jack depth.
-    pts.set(name, new THREE.Vector3(-(p.x - 0.5) * 1.4, -(p.y - 0.55) * 2.0, (p.z ?? 0) * 0.45))
+    // Image XY = silhouette. Stronger MP image-z as a monocular depth prior (kitchen-sink):
+    // foreshortened knees often carry useful relative Z even when XY looks "short".
+    const zBoost = name.includes('KNEE') || name.includes('ANKLE') || name.includes('HIP') ? 0.85 : 0.55
+    pts.set(name, new THREE.Vector3(-(p.x - 0.5) * 1.4, -(p.y - 0.55) * 2.0, (p.z ?? 0) * zBoost))
   }
   if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
     return pts
@@ -361,9 +405,16 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   }
 
   const tmp = new THREE.Vector3()
+  const tmp2 = new THREE.Vector3()
   let legsTaken = 0
-  // V3: video athletic crouch ≫ chair sit. Prefer image silhouette; world only nudges depth.
-  const WORLD_LEG_BLEND = 0.12
+  /**
+   * Kitchen-sink leg fuse (V4):
+   * - Lateral (right) + most of up from *image* silhouette (facing / framing).
+   * - Forward depth heavily from *world* (knees back in a crouch — kills chair-sit).
+   * - Image landmark z also contributes a soft depth prior when world is weak.
+   */
+  const DEPTH_FROM_WORLD = 0.88
+  const UP_FROM_WORLD = 0.55
   for (const name of WORLD_LEG_JOINTS) {
     const w = world.joints.get(name)
     const imgJ = image.joints.get(name)
@@ -371,7 +422,28 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     const rel = tmp.copy(w).sub(wrBasis.mid)
     const mapped = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
     mapped.add(imgBasis.mid)
-    joints.set(name, imgJ.clone().lerp(mapped, WORLD_LEG_BLEND))
+
+    const imgOff = tmp2.copy(imgJ).sub(imgBasis.mid)
+    const mapOff = mapped.clone().sub(imgBasis.mid)
+    const lx = imgOff.dot(imgBasis.right)
+    const ly =
+      imgOff.dot(imgBasis.up) * (1 - UP_FROM_WORLD) + mapOff.dot(imgBasis.up) * UP_FROM_WORLD
+    let lz =
+      imgOff.dot(imgBasis.fwd) * (1 - DEPTH_FROM_WORLD) +
+      mapOff.dot(imgBasis.fwd) * DEPTH_FROM_WORLD
+    // Depth prior: analyzer fused field, else synthesize from image-z + world-z (older clips).
+    const priorZ = depthPriorZ(row, name)
+    if (priorZ != null) {
+      lz += priorZ * 0.12
+    }
+    joints.set(
+      name,
+      imgBasis.mid
+        .clone()
+        .addScaledVector(imgBasis.right, lx)
+        .addScaledVector(imgBasis.up, ly)
+        .addScaledVector(imgBasis.fwd, lz)
+    )
     legsTaken++
   }
   if (legsTaken < 4) return image
@@ -418,8 +490,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
 
-  // De-sit: raise hips toward world-mapped hip height (depth-true crouch). Image hip Y alone
-  // is crushed by foreshortening on this high-angle padel clip → chair sit without this.
+  // De-sit: raise hips toward world-mapped hip height (depth-true crouch).
   {
     const hL = joints.get('LEFT_HIP')
     const hR = joints.get('RIGHT_HIP')
@@ -431,24 +502,22 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
       const ankleY = 0.5 * (anL.y + anR.y)
       const imgHipY = 0.5 * (iL.y + iR.y)
       const wrMid = wrBasis.mid
-      const mapHipY = (w: THREE.Vector3) => {
-        const rel = tmp.copy(w).sub(wrMid)
+      const mapHipY = (wPt: THREE.Vector3) => {
+        const rel = tmp.copy(wPt).sub(wrMid)
         const m = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
         return m.y + imgBasis.mid.y
       }
       const wrHipY = 0.5 * (mapHipY(wL) + mapHipY(wR))
       const figureH = options.figureH ?? 1
-      // Athletic crouch floor — never sink to a chair sit.
-      const minCrouchHipY = ankleY + figureH * 0.42
-      const targetHipY = Math.max(minCrouchHipY, imgHipY * 0.35 + wrHipY * 0.65)
+      const minCrouchHipY = ankleY + figureH * 0.45
+      const targetHipY = Math.max(minCrouchHipY, imgHipY * 0.25 + wrHipY * 0.75)
       const curHipY = 0.5 * (hL.y + hR.y)
-      const dy = (targetHipY - curHipY) * 0.85
+      const dy = (targetHipY - curHipY) * 0.9
       if (Math.abs(dy) > 1e-4) {
         for (const [name, p] of joints) {
           if (name.includes('ANKLE') || name.includes('HEEL') || name.includes('FOOT')) continue
-          // Knees rise half as much so thighs open toward crouch, not lock sit.
           if (name.includes('KNEE')) {
-            p.y += dy * 0.45
+            p.y += dy * 0.4
             continue
           }
           p.y += dy
@@ -457,7 +526,25 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
 
-  // Clamp thighs: foreshortened MP knees sit too far forward → chair fold on IK.
+  // Bone-length restore: foreshortened image thighs/shins collapse; push child to calib length
+  // preferring depth (fwd) so knees go *back* instead of sitting forward.
+  {
+    const thighLen = options.calib?.thighLen ?? (options.figureH ?? 1) * 0.42
+    const shinLen = options.calib?.shinLen ?? (options.figureH ?? 1) * 0.4
+    for (const side of ['LEFT', 'RIGHT'] as const) {
+      const hip = joints.get(`${side}_HIP`)
+      const knee = joints.get(`${side}_KNEE`)
+      const ankle = joints.get(`${side}_ANKLE`)
+      if (hip && knee) {
+        restoreSegmentLength(hip, knee, thighLen, imgBasis.fwd, imgBasis.up)
+      }
+      if (knee && ankle) {
+        restoreSegmentLength(knee, ankle, shinLen, imgBasis.fwd, imgBasis.up)
+      }
+    }
+  }
+
+  // Clamp thighs: block near-horizontal chair fold after length restore.
   for (const side of ['LEFT', 'RIGHT'] as const) {
     const hip = joints.get(`${side}_HIP`)
     const knee = joints.get(`${side}_KNEE`)
@@ -468,8 +555,8 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     const dz = knee.z - hip.z
     const down = Math.max(0.02, -dy)
     const horiz = Math.hypot(dx, dz)
-    if (horiz > down * 0.55) {
-      const s = (down * 0.55) / horiz
+    if (horiz > down * 0.5) {
+      const s = (down * 0.5) / horiz
       knee.x = hip.x + dx * s
       knee.z = hip.z + dz * s
     }
@@ -479,8 +566,8 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
       const adz = ankle.z - knee.z
       const aDown = Math.max(0.02, -ady)
       const aHoriz = Math.hypot(adx, adz)
-      if (aHoriz > aDown * 0.7) {
-        const s = (aDown * 0.7) / aHoriz
+      if (aHoriz > aDown * 0.65) {
+        const s = (aDown * 0.65) / aHoriz
         ankle.x = knee.x + adx * s
         ankle.z = knee.z + adz * s
       }

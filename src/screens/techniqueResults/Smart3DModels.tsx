@@ -359,11 +359,29 @@ function Figure({
         // Shared with Ideal: hybrid remaps world legs into the image frame first, so
         // this flip never has to be skipped (skipping broke legs backward vs torso).
         if (aligned) aligned = flipAlignedPoseY180(aligned)
-        // Stick EMA (V3): heavier damp — video is fluid; MP→IK still looked step-jagged.
+        // Stick EMA (V4): damp XY motion + *heavier* temporal depth (Z) so knee-back
+        // doesn't flicker sit↔stand frame-to-frame.
         if (aligned) {
           const jumped = Math.abs(t - lastSampleT.current) > 0.07
           if (!jumped && smoothStick.current) {
-            aligned = lerpAlignedPose(smoothStick.current, aligned, 0.22)
+            aligned = lerpAlignedPose(smoothStick.current, aligned, 0.2)
+            // Extra Z lag on legs / hips (depth channel).
+            for (const name of [
+              'LEFT_HIP',
+              'RIGHT_HIP',
+              'LEFT_KNEE',
+              'RIGHT_KNEE',
+              'LEFT_ANKLE',
+              'RIGHT_ANKLE',
+              'LEFT_HEEL',
+              'RIGHT_HEEL',
+              'LEFT_FOOT_INDEX',
+              'RIGHT_FOOT_INDEX',
+            ]) {
+              const cur = aligned.joints.get(name)
+              const prev = smoothStick.current.joints.get(name)
+              if (cur && prev) cur.z = prev.z * 0.72 + cur.z * 0.28
+            }
           }
           smoothStick.current = aligned
         }

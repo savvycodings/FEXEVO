@@ -23,11 +23,19 @@ export type LandmarkPoint = { x: number; y: number; visibility?: number; z?: num
 /** MediaPipe world landmarks (meters, hip-centered; y typically down). */
 export type WorldLandmarkPoint = { x: number; y: number; z: number }
 
+/** Per-joint monocular depth hint from the analyzer (no HF / SAM). */
+export type DepthPriorPoint = { z: number; source?: 'image_z' | 'world' | 'fused' }
+
 export type PoseFrameRow = {
   frame: number
   landmarks: Record<string, LandmarkPoint>
   /** Optional 3D world joints from analyze — preferred for Smart 3D retarget. */
   world?: Record<string, WorldLandmarkPoint> | null
+  /**
+   * Optional fused depth prior (image landmark z + world relative depth).
+   * Used by Smart 3D hybrid fuse when present; safe to omit on older analyses.
+   */
+  depth_prior?: Record<string, DepthPriorPoint> | null
   racket_bbox?: [number, number, number, number] | null
   racket_conf?: number | null
   racket_hand?: 'left' | 'right' | null
@@ -104,10 +112,28 @@ export function normalizePoseData(raw: unknown): PoseFrameRow[] {
       }
       if (Object.keys(w).length) world = w
     }
+    const depthRaw = r.depth_prior
+    let depth_prior: Record<string, DepthPriorPoint> | null = null
+    if (depthRaw && typeof depthRaw === 'object' && !Array.isArray(depthRaw)) {
+      const d: Record<string, DepthPriorPoint> = {}
+      for (const [name, p] of Object.entries(depthRaw as Record<string, unknown>)) {
+        if (!p || typeof p !== 'object') continue
+        const pt = p as Record<string, unknown>
+        if (typeof pt.z === 'number' && Number.isFinite(pt.z)) {
+          const src = pt.source
+          d[name] = {
+            z: pt.z,
+            ...(src === 'image_z' || src === 'world' || src === 'fused' ? { source: src } : {}),
+          }
+        }
+      }
+      if (Object.keys(d).length) depth_prior = d
+    }
     out.push({
       frame,
       landmarks: lm as Record<string, LandmarkPoint>,
       world,
+      depth_prior,
       racket_bbox,
       racket_conf,
       racket_hand,
