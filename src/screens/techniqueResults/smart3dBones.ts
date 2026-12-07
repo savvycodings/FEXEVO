@@ -31,7 +31,8 @@ export type BonePose = Record<string, [number, number, number, number]>
 
 const SAMPLES = 60
 const BEFORE_CONTACT_S = 0.9
-const AFTER_CONTACT_S = 0.55
+/** Lob finishes peak late — keep enough post-contact for the high arm to read. */
+const AFTER_CONTACT_S = 0.85
 const MIN_VIS = 0.25
 const DEFAULT_CONTACT_AT = 0.65
 const DEG = Math.PI / 180

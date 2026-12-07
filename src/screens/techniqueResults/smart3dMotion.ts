@@ -20,7 +20,7 @@ const SAMPLES = 60
 const DEG = Math.PI / 180
 /** Swing window around contact, seconds. */
 const BEFORE_CONTACT_S = 0.9
-const AFTER_CONTACT_S = 0.5
+const AFTER_CONTACT_S = 0.85
 const MIN_VIS = 0.4
 const DEFAULT_CONTACT_AT = 0.65
 

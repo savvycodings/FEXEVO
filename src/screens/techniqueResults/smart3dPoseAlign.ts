@@ -362,9 +362,8 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
 
   const tmp = new THREE.Vector3()
   let legsTaken = 0
-  // World depth helps crouch length; image keeps athletic (not chair) silhouette.
-  // 0.45 world / 0.55 image — video QA showed full world remap still over-sat.
-  const WORLD_LEG_BLEND = 0.45
+  // V3: video athletic crouch ≫ chair sit. Prefer image silhouette; world only nudges depth.
+  const WORLD_LEG_BLEND = 0.12
   for (const name of WORLD_LEG_JOINTS) {
     const w = world.joints.get(name)
     const imgJ = image.joints.get(name)
@@ -398,7 +397,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
 
-  // Soft sole plant — only lift feet; do not drag the whole torso into a deeper sit.
+  // Soft sole plant first — ankle Y becomes the floor reference for de-sit.
   const targetSoleY = options.calib?.soleY ?? 0
   let floorY = Infinity
   for (const name of FOOT_JOINTS) {
@@ -410,12 +409,80 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   if (!Number.isFinite(floorY) && anL && anR) floorY = 0.5 * (anL.y + anR.y)
   if (Number.isFinite(floorY)) {
     const lift = targetSoleY - floorY
-    // Cap downward plant so crouch depth stays near the image silhouette.
-    const capped = Math.max(-0.04, Math.min(0.08, lift))
+    const capped = Math.max(-0.02, Math.min(0.04, lift))
     if (Math.abs(capped) > 1e-5) {
       for (const name of WORLD_LEG_JOINTS) {
         const p = joints.get(name)
         if (p) p.y += capped
+      }
+    }
+  }
+
+  // De-sit: raise hips toward world-mapped hip height (depth-true crouch). Image hip Y alone
+  // is crushed by foreshortening on this high-angle padel clip → chair sit without this.
+  {
+    const hL = joints.get('LEFT_HIP')
+    const hR = joints.get('RIGHT_HIP')
+    const wL = world.joints.get('LEFT_HIP')
+    const wR = world.joints.get('RIGHT_HIP')
+    const iL = image.joints.get('LEFT_HIP')
+    const iR = image.joints.get('RIGHT_HIP')
+    if (hL && hR && wL && wR && iL && iR && anL && anR) {
+      const ankleY = 0.5 * (anL.y + anR.y)
+      const imgHipY = 0.5 * (iL.y + iR.y)
+      const wrMid = wrBasis.mid
+      const mapHipY = (w: THREE.Vector3) => {
+        const rel = tmp.copy(w).sub(wrMid)
+        const m = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
+        return m.y + imgBasis.mid.y
+      }
+      const wrHipY = 0.5 * (mapHipY(wL) + mapHipY(wR))
+      const figureH = options.figureH ?? 1
+      // Athletic crouch floor — never sink to a chair sit.
+      const minCrouchHipY = ankleY + figureH * 0.42
+      const targetHipY = Math.max(minCrouchHipY, imgHipY * 0.35 + wrHipY * 0.65)
+      const curHipY = 0.5 * (hL.y + hR.y)
+      const dy = (targetHipY - curHipY) * 0.85
+      if (Math.abs(dy) > 1e-4) {
+        for (const [name, p] of joints) {
+          if (name.includes('ANKLE') || name.includes('HEEL') || name.includes('FOOT')) continue
+          // Knees rise half as much so thighs open toward crouch, not lock sit.
+          if (name.includes('KNEE')) {
+            p.y += dy * 0.45
+            continue
+          }
+          p.y += dy
+        }
+      }
+    }
+  }
+
+  // Clamp thighs: foreshortened MP knees sit too far forward → chair fold on IK.
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    const hip = joints.get(`${side}_HIP`)
+    const knee = joints.get(`${side}_KNEE`)
+    const ankle = joints.get(`${side}_ANKLE`)
+    if (!hip || !knee) continue
+    const dx = knee.x - hip.x
+    const dy = knee.y - hip.y
+    const dz = knee.z - hip.z
+    const down = Math.max(0.02, -dy)
+    const horiz = Math.hypot(dx, dz)
+    if (horiz > down * 0.55) {
+      const s = (down * 0.55) / horiz
+      knee.x = hip.x + dx * s
+      knee.z = hip.z + dz * s
+    }
+    if (ankle) {
+      const adx = ankle.x - knee.x
+      const ady = ankle.y - knee.y
+      const adz = ankle.z - knee.z
+      const aDown = Math.max(0.02, -ady)
+      const aHoriz = Math.hypot(adx, adz)
+      if (aHoriz > aDown * 0.7) {
+        const s = (aDown * 0.7) / aHoriz
+        ankle.x = knee.x + adx * s
+        ankle.z = knee.z + adz * s
       }
     }
   }

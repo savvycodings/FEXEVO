@@ -331,7 +331,8 @@ export function applyIkRetarget(
       stickWorld(knee, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(upper, bindU, restU, d.normalize(), 1)
+        // Soft thigh aim (V3): full weight over-folds foreshortened MP thighs into a sit.
+        setBoneWorldAim(upper, bindU, restU, d.normalize(), 0.55)
         aimed++
       }
       upper.updateWorldMatrix(true, true)
@@ -342,7 +343,7 @@ export function applyIkRetarget(
       stickWorld(ankle, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(lower, bindL, restL, d.normalize(), 1)
+        setBoneWorldAim(lower, bindL, restL, d.normalize(), 0.85)
         aimed++
       }
       lower.updateWorldMatrix(true, false)
