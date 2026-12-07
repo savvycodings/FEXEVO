@@ -6,6 +6,7 @@ import {
   Image,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -16,11 +17,15 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { ResizeMode } from "expo-av";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemeContext } from "../../context";
 import { GlowButton } from "../../components/ui";
+import { TrimClipPreview, type TrimClipPreviewHandle } from "../../components/TrimClipPreview";
+import { VideoFrameCarousel } from "../../components/VideoFrameCarousel";
+import { clampClipRangeMs } from "../../lib/techniqueClipLimits";
 import { glow } from "../progress/progressTheme";
 import { ProfileHubTitleBar } from "./ProfileHubParts";
 import { BodyScanRotateRing } from "./BodyScanRotateRing";
@@ -49,6 +54,14 @@ export type ScanCapturePhase =
 const STEPS: ScanCaptureStep[] = ["front", "right", "back", "left"];
 const ROTATE_DURATION_SEC = 15;
 const ROTATE_MIN_SEC = 8;
+const ROTATE_COUNTDOWN_SEC = 3;
+const ROTATE_MIN_TRIM_MS = ROTATE_MIN_SEC * 1000;
+const ROTATE_STOP_RETRY_MS = 800;
+const ROTATE_FORCE_STOP_MS = 1600;
+/** Match technique Set Clip frame density so the strip doesn't look like every frame. */
+const ROTATE_CAROUSEL_FRAMES_EVERY = 5;
+const ROTATE_CAROUSEL_FPS = 30;
+const ROTATE_CAROUSEL_MAX_FRAMES = 60;
 
 const GUIDE: Record<ScanCaptureStep, ImageSourcePropType> = {
   front: require("../../../assets/calibration/upper.jpg"),
@@ -67,7 +80,7 @@ const HERO_NATIVE_H = 430;
 
 type Phase = ScanCapturePhase;
 type ThumbSheet = "gallery" | "actions" | "preview" | null;
-type RotateMode = "idle" | "recording" | "review";
+type RotateMode = "idle" | "countdown" | "recording" | "review";
 
 function nextThumbIndex(list: (string | null)[], preferNear: number): number | null {
   for (let i = preferNear - 1; i >= 0; i--) if (list[i]) return i;
@@ -75,7 +88,11 @@ function nextThumbIndex(list: (string | null)[], preferNear: number): number | n
   return null;
 }
 
-function buildUploadPackage(uris: (string | null)[], videoUri: string | null): BodyScanUploadPackage {
+function buildUploadPackage(
+  uris: (string | null)[],
+  videoUri: string | null,
+  trim?: { startMs: number; endMs: number } | null
+): BodyScanUploadPackage {
   return {
     photos: {
       front: uris[0],
@@ -84,6 +101,12 @@ function buildUploadPackage(uris: (string | null)[], videoUri: string | null): B
       left: uris[3],
     },
     videoUri,
+    ...(trim
+      ? {
+          trimStartMs: trim.startMs,
+          trimEndMs: trim.endMs,
+        }
+      : {}),
   };
 }
 
@@ -120,19 +143,33 @@ export function BodyScanCaptureFlow({
   const [thumbSheet, setThumbSheet] = useState<ThumbSheet>(null);
   const [rotateMode, setRotateMode] = useState<RotateMode>("idle");
   const [ringSeconds, setRingSeconds] = useState(ROTATE_DURATION_SEC);
+  const [countdownSeconds, setCountdownSeconds] = useState(ROTATE_COUNTDOWN_SEC);
   const [pendingVideoUri, setPendingVideoUri] = useState<string | null>(null);
   const [scanAssets, setScanAssets] = useState<BodyScanUploadPackage | null>(null);
+  const [videoDurationMs, setVideoDurationMs] = useState(0);
+  const [trimRange, setTrimRange] = useState<{ startMs: number; endMs: number }>({
+    startMs: 0,
+    endMs: 0,
+  });
+  const [trimPlayheadProgress, setTrimPlayheadProgress] = useState(0);
 
   const cameraRef = useRef<CameraView>(null);
+  const trimPreviewRef = useRef<TrimClipPreviewHandle | null>(null);
+  /** True while the user is dragging the trim strip — only then should we seek/pause the preview. */
+  const trimScrubbingRef = useRef(false);
   const [camPerm, requestCamPerm] = useCameraPermissions();
   const [cameraReady, setCameraReady] = useState(false);
   const [draftReady, setDraftReady] = useState(initialPhase !== "capture");
   const recordStartedRef = useRef(false);
   const recordCancelledRef = useRef(false);
   const recordStartedAtRef = useRef<number | null>(null);
+  const recordSettledRef = useRef(false);
+  const stoppingRef = useRef(false);
   const ringProgressAnim = useRef(new Animated.Value(1)).current;
   const ringTimingRef = useRef<Animated.CompositeAnimation | null>(null);
   const ringLabelIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const urisRef = useRef(uris);
   const phaseRef = useRef(phase);
@@ -176,7 +213,11 @@ export function BodyScanCaptureFlow({
         }
         setPhase(draft.phase);
         if (draft.phase === "rotate" && draft.videoUri) {
+          const defaultMs = ROTATE_DURATION_SEC * 1000;
           setRotateMode("review");
+          setVideoDurationMs(defaultMs);
+          setTrimRange({ startMs: 0, endMs: defaultMs });
+          setTrimPlayheadProgress(0);
         }
       } else if (draft) {
         await clearBodyScanDraft();
@@ -192,6 +233,8 @@ export function BodyScanCaptureFlow({
     return () => {
       ringTimingRef.current?.stop();
       if (ringLabelIntervalRef.current) clearInterval(ringLabelIntervalRef.current);
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      if (stopWatchdogRef.current) clearTimeout(stopWatchdogRef.current);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
   }, []);
@@ -371,6 +414,20 @@ export function BodyScanCaptureFlow({
     setThumbSheet(null);
   }
 
+  function clearStopWatchdog() {
+    if (stopWatchdogRef.current) {
+      clearTimeout(stopWatchdogRef.current);
+      stopWatchdogRef.current = null;
+    }
+  }
+
+  function clearCountdownTimer() {
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+  }
+
   function resetRingVisuals() {
     ringTimingRef.current?.stop();
     ringTimingRef.current = null;
@@ -388,6 +445,14 @@ export function BodyScanCaptureFlow({
     if (ringLabelIntervalRef.current) {
       clearInterval(ringLabelIntervalRef.current);
       ringLabelIntervalRef.current = null;
+    }
+  }
+
+  function requestNativeStop() {
+    try {
+      cameraRef.current?.stopRecording();
+    } catch {
+      /* ignore — camera may already have stopped */
     }
   }
 
@@ -409,18 +474,43 @@ export function BodyScanCaptureFlow({
       if (startedAt == null) return;
       const remaining = Math.max(0, ROTATE_DURATION_SEC - (Date.now() - startedAt) / 1000);
       setRingSeconds(Math.max(0, Math.ceil(remaining)));
-      if (remaining <= 0 && ringLabelIntervalRef.current) {
-        clearInterval(ringLabelIntervalRef.current);
-        ringLabelIntervalRef.current = null;
+      if (remaining <= 0) {
+        if (ringLabelIntervalRef.current) {
+          clearInterval(ringLabelIntervalRef.current);
+          ringLabelIntervalRef.current = null;
+        }
+        // Native maxDuration can hang — nudge stop when the ring hits zero.
+        if (!recordSettledRef.current && !recordCancelledRef.current) {
+          stoppingRef.current = true;
+          requestNativeStop();
+          clearStopWatchdog();
+          stopWatchdogRef.current = setTimeout(() => {
+            if (!recordSettledRef.current) requestNativeStop();
+          }, ROTATE_STOP_RETRY_MS);
+        }
       }
     }, 200);
   }
 
-  /** Too-short → retry idle. Long enough → review (Retake / Looks good), not processing yet. */
+  function initTrimForTake(durationSec: number) {
+    const totalMs = Math.max(0, Math.round(durationSec * 1000));
+    const range = clampClipRangeMs(0, totalMs, totalMs, {
+      minDurationMs: Math.min(ROTATE_MIN_TRIM_MS, totalMs || ROTATE_MIN_TRIM_MS),
+      maxDurationMs: Math.max(totalMs, ROTATE_MIN_TRIM_MS),
+    });
+    setVideoDurationMs(totalMs);
+    setTrimRange(range);
+    setTrimPlayheadProgress(totalMs > 0 ? range.startMs / totalMs : 0);
+  }
+
+  /** Too-short → retry idle. Long enough → review (trim + Looks good), not processing yet. */
   function acceptRotateTake(uri: string, durationSec: number) {
+    clearStopWatchdog();
     stopRingAnimation();
+    recordSettledRef.current = true;
     recordStartedRef.current = false;
     recordStartedAtRef.current = null;
+    stoppingRef.current = false;
     setCameraReady(false);
 
     if (durationSec < ROTATE_MIN_SEC) {
@@ -434,6 +524,7 @@ export function BodyScanCaptureFlow({
       return;
     }
 
+    initTrimForTake(durationSec);
     setPendingVideoUri(uri);
     setRotateMode("review");
     ringProgressAnim.setValue(0);
@@ -442,7 +533,19 @@ export function BodyScanCaptureFlow({
 
   function confirmRotateLooksGood() {
     if (!pendingVideoUri) return;
-    const pack = buildUploadPackage(uris, pendingVideoUri);
+    const totalMs = videoDurationMs > 0 ? videoDurationMs : ROTATE_DURATION_SEC * 1000;
+    const trimmed = clampClipRangeMs(trimRange.startMs, trimRange.endMs, totalMs, {
+      minDurationMs: Math.min(ROTATE_MIN_TRIM_MS, totalMs),
+      maxDurationMs: totalMs,
+    });
+    if (trimmed.endMs - trimmed.startMs < ROTATE_MIN_TRIM_MS) {
+      Alert.alert(
+        t("profileHub.scanRotateTooShortTitle"),
+        t("profileHub.scanRotateTooShortBody", { seconds: ROTATE_MIN_SEC })
+      );
+      return;
+    }
+    const pack = buildUploadPackage(uris, pendingVideoUri, trimmed);
     setScanAssets(pack);
     setPendingVideoUri(null);
     setRotateMode("idle");
@@ -452,12 +555,51 @@ export function BodyScanCaptureFlow({
 
   function retakeRotateVideo() {
     setPendingVideoUri(null);
+    setVideoDurationMs(0);
+    setTrimRange({ startMs: 0, endMs: 0 });
+    setTrimPlayheadProgress(0);
     setRotateMode("idle");
     resetRingVisuals();
   }
 
-  async function startRotateRecording() {
-    if (busy || rotateMode === "recording") return;
+  function jumpDevToProcessing() {
+    const pack = buildUploadPackage(
+      uris,
+      pendingVideoUri ?? scanAssets?.videoUri ?? "dev://body-scan-rotate",
+      videoDurationMs > 0 ? trimRange : { startMs: 0, endMs: ROTATE_DURATION_SEC * 1000 }
+    );
+    setScanAssets(pack);
+    setPendingVideoUri(null);
+    setRotateMode("idle");
+    resetRingVisuals();
+    setPhase("processing");
+  }
+
+  function jumpDevToModelView() {
+    setRotateMode("idle");
+    resetRingVisuals();
+    setPhase("modelView");
+  }
+
+  function cancelRotateRecording() {
+    recordCancelledRef.current = true;
+    clearCountdownTimer();
+    clearStopWatchdog();
+    stopRingAnimation();
+    requestNativeStop();
+    setPendingVideoUri(null);
+    setCountdownSeconds(ROTATE_COUNTDOWN_SEC);
+    setRotateMode("idle");
+    resetRingVisuals();
+    recordStartedRef.current = false;
+    recordStartedAtRef.current = null;
+    recordSettledRef.current = true;
+    stoppingRef.current = false;
+    setCameraReady(false);
+  }
+
+  async function startRotateCountdown() {
+    if (busy || rotateMode === "countdown" || rotateMode === "recording") return;
     setBusy(true);
     try {
       const cam = camPerm?.granted ? camPerm : await requestCamPerm();
@@ -467,23 +609,60 @@ export function BodyScanCaptureFlow({
       }
       recordCancelledRef.current = false;
       recordStartedRef.current = false;
+      recordSettledRef.current = false;
+      stoppingRef.current = false;
+      recordStartedAtRef.current = null;
+      clearCountdownTimer();
+      clearStopWatchdog();
       setPendingVideoUri(null);
+      setVideoDurationMs(0);
+      setTrimRange({ startMs: 0, endMs: 0 });
       setCameraReady(false);
       resetRingVisuals();
-      setRotateMode("recording");
+      setCountdownSeconds(ROTATE_COUNTDOWN_SEC);
+      setRotateMode("countdown");
     } finally {
       setBusy(false);
     }
   }
 
+  // 3-2-1 pre-roll, then flip into recording so the 15s ring can start.
+  useEffect(() => {
+    if (rotateMode !== "countdown") {
+      clearCountdownTimer();
+      return;
+    }
+    clearCountdownTimer();
+    let remaining = ROTATE_COUNTDOWN_SEC;
+    setCountdownSeconds(remaining);
+    countdownIntervalRef.current = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearCountdownTimer();
+        setCountdownSeconds(0);
+        if (!recordCancelledRef.current) {
+          setRotateMode("recording");
+        }
+        return;
+      }
+      setCountdownSeconds(remaining);
+    }, 1000);
+    return () => {
+      clearCountdownTimer();
+    };
+  }, [rotateMode]);
+
   useEffect(() => {
     if (rotateMode !== "recording" || !cameraReady || recordStartedRef.current || !cameraRef.current) return;
     recordStartedRef.current = true;
+    recordSettledRef.current = false;
+    stoppingRef.current = false;
     recordStartedAtRef.current = Date.now();
     startRingAnimation();
     cameraRef.current
-      .recordAsync({ maxDuration: ROTATE_DURATION_SEC, mute: true })
+      .recordAsync({ maxDuration: ROTATE_DURATION_SEC })
       .then((video) => {
+        clearStopWatchdog();
         stopRingAnimation();
         if (recordCancelledRef.current) {
           setRotateMode("idle");
@@ -491,7 +670,8 @@ export function BodyScanCaptureFlow({
           return;
         }
         const startedAt = recordStartedAtRef.current;
-        const durationSec = startedAt != null ? (Date.now() - startedAt) / 1000 : ROTATE_DURATION_SEC;
+        const durationSec =
+          startedAt != null ? (Date.now() - startedAt) / 1000 : ROTATE_DURATION_SEC;
         if (!video?.uri) {
           Alert.alert(t("profileHub.scanRotatePermissionTitle"), t("profileHub.scanRotatePermissionBody"));
           setRotateMode("idle");
@@ -501,12 +681,15 @@ export function BodyScanCaptureFlow({
         acceptRotateTake(video.uri, durationSec);
       })
       .catch((err) => {
+        clearStopWatchdog();
         stopRingAnimation();
         if (recordCancelledRef.current) {
           setRotateMode("idle");
           resetRingVisuals();
           return;
         }
+        // A late Stop after maxDuration can reject — if we already accepted, ignore.
+        if (recordSettledRef.current) return;
         Alert.alert(
           t("profileHub.scanRotatePermissionTitle"),
           err instanceof Error ? err.message : t("profileHub.scanRotatePermissionBody")
@@ -515,29 +698,35 @@ export function BodyScanCaptureFlow({
         resetRingVisuals();
         recordStartedRef.current = false;
         recordStartedAtRef.current = null;
+        stoppingRef.current = false;
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- start once when camera becomes ready
   }, [rotateMode, cameraReady]);
 
   function stopRotateRecording() {
     if (rotateMode !== "recording") return;
-    cameraRef.current?.stopRecording();
-  }
-
-  function cancelRotateRecording() {
-    recordCancelledRef.current = true;
-    stopRingAnimation();
-    cameraRef.current?.stopRecording();
-    setPendingVideoUri(null);
-    setRotateMode("idle");
-    resetRingVisuals();
-    recordStartedRef.current = false;
-    recordStartedAtRef.current = null;
-    setCameraReady(false);
+    // Stop before native recordAsync started — treat as cancel, not a silent no-op.
+    if (!recordStartedRef.current) {
+      cancelRotateRecording();
+      return;
+    }
+    if (recordSettledRef.current) return;
+    stoppingRef.current = true;
+    requestNativeStop();
+    clearStopWatchdog();
+    stopWatchdogRef.current = setTimeout(() => {
+      if (recordSettledRef.current || recordCancelledRef.current) return;
+      requestNativeStop();
+      stopWatchdogRef.current = setTimeout(() => {
+        if (!recordSettledRef.current && !recordCancelledRef.current) {
+          requestNativeStop();
+        }
+      }, ROTATE_FORCE_STOP_MS);
+    }, ROTATE_STOP_RETRY_MS);
   }
 
   async function pickRotateVideoFromLibrary() {
-    if (busy || rotateMode === "recording" || rotateMode === "review") return;
+    if (busy || rotateMode === "countdown" || rotateMode === "recording" || rotateMode === "review") return;
     setBusy(true);
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -679,18 +868,23 @@ export function BodyScanCaptureFlow({
   }
 
   if (phase === "rotate") {
+    const countingDown = rotateMode === "countdown";
     const recording = rotateMode === "recording";
     const reviewing = rotateMode === "review";
+    const liveCamera = countingDown || recording;
     const ringSize = 120;
     const ringOverlap = Math.round(ringSize * 0.55);
     // Hide the timer on the "happy with this take?" step — no peek space needed.
     const ringPeek = reviewing ? 0 : ringSize - ringOverlap;
     const titleBlockH = 78;
-    const checklistH = rotateMode === "idle" ? 102 : 48;
+    const checklistH = rotateMode === "idle" ? 102 : countingDown ? 40 : 48;
     const chromeH = 56 + 78 + 20 + insets.top + insets.bottom;
     const viewportH = Math.max(320, windowDims.height - chromeH);
     const maxColW = Math.min(360, Math.max(1, windowDims.width - 40));
-    const budget = Math.max(220, viewportH - titleBlockH - checklistH - ringPeek - 90);
+    const budget = Math.max(
+      220,
+      viewportH - titleBlockH - checklistH - ringPeek - (reviewing ? 210 : 90)
+    );
     let heroW = maxColW;
     let heroH = Math.round((heroW * HERO_NATIVE_H) / HERO_NATIVE_W);
     if (heroH > budget) {
@@ -702,19 +896,31 @@ export function BodyScanCaptureFlow({
       t("profileHub.scanRotateTipGuide"),
       t("profileHub.scanRotateTipFull"),
     ];
+    const trimTotalMs = Math.max(videoDurationMs, trimRange.endMs, 1);
+    const trimMinMs = Math.min(ROTATE_MIN_TRIM_MS, trimTotalMs);
 
-    const subtitle = recording
-      ? t("profileHub.scanRotateRecordingHint")
-      : reviewing
-        ? t("profileHub.scanRotateReviewTitle")
-        : t("profileHub.scanRotateSubtitle");
+    const subtitle = countingDown
+      ? t("profileHub.scanRotateCountdownHint", {
+          seconds: Math.max(1, countdownSeconds),
+        })
+      : recording
+        ? t("profileHub.scanRotateRecordingHint")
+        : reviewing
+          ? null
+          : t("profileHub.scanRotateSubtitle");
 
     return (
-      <View style={st.rotateScreen} testID="scan-rotate-screen">
+      <ScrollView
+        style={st.rotateScreen}
+        contentContainerStyle={st.rotateScrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        testID="scan-rotate-screen"
+      >
         <ProfileHubTitleBar
           title={t("profileHub.scanRotateTitle")}
           onBack={() => {
-            if (recording) {
+            if (countingDown || recording) {
               cancelRotateRecording();
               return;
             }
@@ -725,37 +931,116 @@ export function BodyScanCaptureFlow({
             requestLeave(onBack);
           }}
         />
-        <Text allowFontScaling={false} style={[st.rotateSubtitle, { fontFamily: theme.regularFont }]}>
-          {subtitle}
-        </Text>
+        {subtitle ? (
+          <Text allowFontScaling={false} style={[st.rotateSubtitle, { fontFamily: theme.regularFont }]}>
+            {subtitle}
+          </Text>
+        ) : null}
 
         <View style={[st.rotateColumn, { width: heroW }]}>
-          <View style={[st.rotateHeroStack, { width: heroW, height: heroH + ringPeek }]}>
-            <View style={[st.rotateHero, { width: heroW, height: heroH }]} testID="scan-rotate-hero">
-              {recording ? (
-                <CameraView
-                  ref={cameraRef}
-                  style={StyleSheet.absoluteFill}
-                  facing="back"
-                  mode="video"
-                  mute
-                  onCameraReady={() => setCameraReady(true)}
-                  onMountError={(e) => {
-                    Alert.alert(t("profileHub.scanRotatePermissionTitle"), e.message);
-                    cancelRotateRecording();
-                  }}
-                />
-              ) : (
-                <Image source={ROTATE_HERO} style={{ width: heroW, height: heroH }} resizeMode="cover" />
-              )}
-              <LinearGradient
-                colors={["rgba(3,10,23,0)", "rgba(3,10,23,0.35)", "#030A17"]}
-                locations={[0.5, 0.72, 1]}
-                style={st.rotateHeroFade}
-                pointerEvents="none"
+          {reviewing && pendingVideoUri ? (
+            <View style={st.trimReviewBlock} testID="scan-rotate-trim">
+              <TrimClipPreview
+                ref={trimPreviewRef}
+                videoUri={pendingVideoUri}
+                height={heroH}
+                selectionStartMs={trimRange.startMs}
+                selectionEndMs={trimRange.endMs}
+                resizeMode={ResizeMode.COVER}
+                controlsVariant="playPause"
+                style={st.trimPreviewOuter}
+                onDurationMs={(ms) => {
+                  if (!(ms > 0)) return;
+                  // Only seed duration/trim once — firing this on every playback tick
+                  // re-rendered the carousel and seeked with shouldPlay:false (kills play).
+                  setVideoDurationMs((prev) => (prev > 0 ? prev : ms));
+                  setTrimRange((prev) => {
+                    if (prev.endMs > 0) return prev;
+                    return clampClipRangeMs(0, ms, ms, {
+                      minDurationMs: Math.min(ROTATE_MIN_TRIM_MS, ms),
+                      maxDurationMs: ms,
+                    });
+                  });
+                }}
+                onPositionMsChange={(ms) => {
+                  if (trimTotalMs > 0) setTrimPlayheadProgress(ms / trimTotalMs);
+                }}
+              />
+              <VideoFrameCarousel
+                videoUri={pendingVideoUri}
+                durationMs={trimTotalMs}
+                durationSec={trimTotalMs / 1000}
+                progress={trimPlayheadProgress}
+                onProgressChange={(p) => {
+                  setTrimPlayheadProgress(p);
+                  // Only seek when the user is scrubbing. During play, the white bar is
+                  // driven by onPositionMsChange — seeking here would pause playback.
+                  if (trimScrubbingRef.current) {
+                    void trimPreviewRef.current?.seekMs(p * trimTotalMs);
+                  }
+                }}
+                framesEvery={ROTATE_CAROUSEL_FRAMES_EVERY}
+                videoFps={ROTATE_CAROUSEL_FPS}
+                maxFrames={ROTATE_CAROUSEL_MAX_FRAMES}
+                trimStartMs={trimRange.startMs}
+                trimEndMs={trimRange.endMs}
+                minClipDurationMs={trimMinMs}
+                maxClipDurationMs={trimTotalMs}
+                onTrimChange={({ startMs, endMs }) => {
+                  trimScrubbingRef.current = true;
+                  void trimPreviewRef.current?.pause();
+                  setTrimRange(
+                    clampClipRangeMs(startMs, endMs, trimTotalMs, {
+                      minDurationMs: trimMinMs,
+                      maxDurationMs: trimTotalMs,
+                    })
+                  );
+                }}
+                onScrubStart={() => {
+                  trimScrubbingRef.current = true;
+                  void trimPreviewRef.current?.pause();
+                }}
+                onScrubEnd={() => {
+                  trimScrubbingRef.current = false;
+                }}
               />
             </View>
-            {reviewing ? null : (
+          ) : (
+            <View style={[st.rotateHeroStack, { width: heroW, height: heroH + ringPeek }]}>
+              <View style={[st.rotateHero, { width: heroW, height: heroH }]} testID="scan-rotate-hero">
+                {liveCamera ? (
+                  <CameraView
+                    ref={cameraRef}
+                    style={StyleSheet.absoluteFill}
+                    facing="back"
+                    mode="video"
+                    mute
+                    onCameraReady={() => setCameraReady(true)}
+                    onMountError={(e) => {
+                      Alert.alert(t("profileHub.scanRotatePermissionTitle"), e.message);
+                      cancelRotateRecording();
+                    }}
+                  />
+                ) : (
+                  <Image source={ROTATE_HERO} style={{ width: heroW, height: heroH }} resizeMode="cover" />
+                )}
+                {countingDown ? (
+                  <View style={st.countdownOverlay} pointerEvents="none" testID="scan-rotate-countdown">
+                    <Text
+                      allowFontScaling={false}
+                      style={[st.countdownNumber, { fontFamily: theme.semiBoldFont }]}
+                    >
+                      {Math.max(1, countdownSeconds)}
+                    </Text>
+                  </View>
+                ) : null}
+                <LinearGradient
+                  colors={["rgba(3,10,23,0)", "rgba(3,10,23,0.35)", "#030A17"]}
+                  locations={[0.5, 0.72, 1]}
+                  style={st.rotateHeroFade}
+                  pointerEvents="none"
+                />
+              </View>
               <View style={[st.rotateRingWrap, { top: heroH - ringOverlap }]}>
                 <BodyScanRotateRing
                   seconds={recording ? ringSeconds : ROTATE_DURATION_SEC}
@@ -764,8 +1049,8 @@ export function BodyScanCaptureFlow({
                   size={ringSize}
                 />
               </View>
-            )}
-          </View>
+            </View>
+          )}
 
           {rotateMode === "idle" ? (
             <View style={st.rotateChecklist} testID="scan-rotate-checklist">
@@ -781,7 +1066,18 @@ export function BodyScanCaptureFlow({
           ) : null}
 
           <View style={st.rotateActions}>
-            {recording ? (
+            {countingDown ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={cancelRotateRecording}
+                style={st.rotateUploadBtn}
+                testID="scan-rotate-countdown-cancel"
+              >
+                <Text allowFontScaling={false} style={[st.rotateUploadText, { fontFamily: theme.mediumFont }]}>
+                  {t("profileHub.scanRotateCancel")}
+                </Text>
+              </TouchableOpacity>
+            ) : recording ? (
               <GlowButton
                 label={t("profileHub.scanRotateStop")}
                 onPress={stopRotateRecording}
@@ -813,7 +1109,7 @@ export function BodyScanCaptureFlow({
               <>
                 <GlowButton
                   label={t("profileHub.scanRotateStart")}
-                  onPress={() => void startRotateRecording()}
+                  onPress={() => void startRotateCountdown()}
                   variant="accent"
                   disabled={busy}
                   testID="scan-rotate-start"
@@ -830,11 +1126,41 @@ export function BodyScanCaptureFlow({
                     {t("profileHub.scanRotatePickVideo")}
                   </Text>
                 </TouchableOpacity>
+                {__DEV__ ? (
+                  <View style={st.devJumpRow}>
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={jumpDevToProcessing}
+                      style={st.devJumpBtn}
+                      testID="scan-rotate-dev-processing"
+                    >
+                      <Text
+                        allowFontScaling={false}
+                        style={[st.devJumpText, { fontFamily: theme.mediumFont }]}
+                      >
+                        {t("profileHub.scanRotateDevProcessing")}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={jumpDevToModelView}
+                      style={st.devJumpBtn}
+                      testID="scan-rotate-dev-model"
+                    >
+                      <Text
+                        allowFontScaling={false}
+                        style={[st.devJumpText, { fontFamily: theme.mediumFont }]}
+                      >
+                        {t("profileHub.scanRotateDevModel")}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
               </>
             )}
           </View>
         </View>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -1172,6 +1498,9 @@ const st = StyleSheet.create({
   rotateScreen: {
     width: "100%",
   },
+  rotateScrollContent: {
+    paddingBottom: 28,
+  },
   rotateSubtitle: {
     fontSize: 14,
     lineHeight: 20,
@@ -1179,6 +1508,44 @@ const st = StyleSheet.create({
     textAlign: "center",
     marginTop: 2,
     marginBottom: 6,
+  },
+  trimReviewBlock: {
+    width: "100%",
+    gap: 12,
+  },
+  trimPreviewOuter: {
+    width: "100%",
+    marginBottom: 0,
+  },
+  countdownOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(3, 10, 23, 0.35)",
+    zIndex: 3,
+  },
+  countdownNumber: {
+    fontSize: 88,
+    lineHeight: 96,
+    color: "#FFFFFF",
+    textShadowColor: "rgba(0, 184, 255, 0.65)",
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 18,
+  },
+  devJumpRow: {
+    marginTop: 4,
+    width: "100%",
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 16,
+  },
+  devJumpBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+  },
+  devJumpText: {
+    fontSize: 12,
+    color: "#5B8CFF",
   },
   rotateColumn: {
     alignSelf: "center",

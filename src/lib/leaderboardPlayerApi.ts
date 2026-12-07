@@ -22,6 +22,8 @@ export type PublicPlayerProfile = {
     rankingValue: string | null
     hasRanking: boolean | null
     headline: string
+    /** Short public bio; missing until migration 0055. */
+    about?: string | null
     /** Coach specialty keys; empty unless the user is a coach. Missing on older servers. */
     coachSpecialties?: string[]
     /** Create-profile experience key (`12_plus`, …). Missing until migration 0054. */

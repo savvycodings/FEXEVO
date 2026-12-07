@@ -217,8 +217,9 @@ const LIMBS: [string, string][] = [
   ['right_elbow', 'right_wrist'],
 ]
 
-/** Keypoints that light up for each body part; the racket follows the hitting wrist. */
+/** Keypoints that light up for each body part; arm joints follow the racket side. */
 function partKeypoints(part: BodyPart, side: 'LEFT' | 'RIGHT'): string[] {
+  const hit = side === 'LEFT' ? 'left' : 'right'
   switch (part) {
     case 'head':
       return ['nose']
@@ -226,8 +227,12 @@ function partKeypoints(part: BodyPart, side: 'LEFT' | 'RIGHT'): string[] {
       return ['neck', 'left_hip', 'right_hip']
     case 'feet':
       return ['left_ankle', 'right_ankle']
+    case 'shoulder':
+    case 'elbow':
+    case 'wrist':
+      return [`${hit}_${part}`]
     case 'racket':
-      return [side === 'LEFT' ? 'left_wrist' : 'right_wrist']
+      return [`${hit}_wrist`]
     default:
       return [`left_${part}`, `right_${part}`]
   }
@@ -1199,14 +1204,17 @@ export function Smart3DView({
   }))
   const { panHandlers, onLayout: onViewportLayout, reset: resetViewport } = useSmart3DViewport({
     claimOnStart: true,
+    // Player/Pro orbit: only yaw left–right. Vertical drag was panning into empty space.
+    lockVertical: true,
     onOrbit: (deltaFraction) => {
       if (reveal && !isCompare && layer !== 'overlay') {
         showOrbitFrame(orbitIndexRef.current + deltaFraction * (frameCountRef.current - 1))
       }
     },
-    onZoomChange: ({ zoom, left, top }) => {
+    onZoomChange: ({ zoom, left }) => {
       mediaTransform.translateX.setValue(stageWRef.current * ((zoom - 1) / 2 - left * zoom))
-      mediaTransform.translateY.setValue(stageHRef.current * ((zoom - 1) / 2 - top * zoom))
+      // Keep vertical framing locked even if a pinch updates crop.top.
+      mediaTransform.translateY.setValue(0)
       mediaTransform.scale.setValue(zoom)
     },
   })
@@ -1229,7 +1237,7 @@ export function Smart3DView({
   /** Frame picture over the video, only for the clip it was taken from. */
   const shot = solo && reveal && frameShot?.clip === playbackUri ? frameShot : null
   const preparing = solo && !reveal && !proMissing && !clipBroken
-  const lit = selected ? partKeypoints(selected, contactJoints?.side ?? 'RIGHT') : []
+  const lit = selected ? partKeypoints(selected, contactJoints?.side ?? strikingSide) : []
   // Prefer per-frame orbit pose. Do not fall back to the contact still while the orbit plays —
   // that pinned dots to impact pose while the camera turned.
   const stillKeys = layer === 'pro' ? hologram.proKeypoints : hologram.keypoints

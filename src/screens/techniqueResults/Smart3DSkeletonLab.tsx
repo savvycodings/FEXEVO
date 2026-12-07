@@ -4,14 +4,17 @@
  * Right = skinned model driven by the source rig bones each frame
  * (no independent AnimationMixer on the mesh; no IK facing flip).
  */
-import { Component, Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native'
+  Component,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react'
+import { ActivityIndicator, LogBox, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber/native'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -55,6 +58,9 @@ if (typeof navigator !== 'undefined' && typeof navigator.userAgent !== 'string')
   Object.defineProperty(navigator, 'userAgent', { value: 'ReactNative', configurable: true })
 }
 
+// Expo GL spam — harmless on native; hide so the Metro console stays usable.
+LogBox.ignoreLogs(["EXGL: gl.pixelStorei() doesn't support this parameter yet!"])
+
 type Props = {
   onClose: () => void
   fontFamily?: string
@@ -95,9 +101,7 @@ function fitRoot(root: THREE.Object3D) {
 function pickClip(animations: THREE.AnimationClip[], want: string) {
   const lower = want.toLowerCase()
   return (
-    animations.find((c) => c.name.toLowerCase().includes(lower)) ??
-    animations[0] ??
-    null
+    animations.find((c) => c.name.toLowerCase().includes(lower)) ?? animations[0] ?? null
   )
 }
 
@@ -110,7 +114,7 @@ type LabFigure = {
 
 function makeFigure(
   gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] },
-  opts: { hideMesh: boolean; playClip: boolean },
+  opts: { hideMesh: boolean; playClip: boolean }
 ): LabFigure {
   const model = cloneSkinned(gltf.scene)
   fitRoot(model)
@@ -150,7 +154,7 @@ function fillMpPoseFromBones(
   bonesByName: Map<string, THREE.Bone>,
   space: THREE.Object3D,
   poseRef: MutableRefObject<AlignedPose | null>,
-  scratch: THREE.Vector3,
+  scratch: THREE.Vector3
 ) {
   const joints = new Map<string, THREE.Vector3>()
   for (const [mp, boneName] of MP_TO_BONE) {
@@ -196,12 +200,10 @@ function LabFigures() {
 
   const prepared = useMemo(
     () => ({
-      // Hidden mesh + mixer — motion source for stick AND model.
       source: makeFigure(gltf, { hideMesh: true, playClip: true }),
-      // Visible mesh, no mixer — posed by copying source bones each frame.
       driven: makeFigure(gltf, { hideMesh: false, playClip: false }),
     }),
-    [gltf],
+    [gltf]
   )
 
   useEffect(() => {
@@ -222,7 +224,6 @@ function LabFigures() {
         fillMpPoseFromBones(prepared.source.bonesByName, left, poseRef, scratch)
       }
 
-      // Model follows the same skeleton locals as the stick source (no IK / no facing flip).
       copyBoneLocals(prepared.source.bonesByName, prepared.driven.bonesByName)
       prepared.driven.model.updateMatrixWorld(true)
       updateSkinnedMeshes(prepared.driven.skinnedMeshes)
@@ -363,12 +364,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  hint: { color: '#BFE6FF', fontSize: 13 },
+  hint: { color: '#BFE6FF', fontSize: 13, textAlign: 'center' },
   footer: {
     color: '#86A7D2',
     fontSize: 11,
     textAlign: 'center',
-    paddingVertical: 8,
+    paddingVertical: 10,
     paddingHorizontal: 12,
+    backgroundColor: '#020A1C',
   },
 })

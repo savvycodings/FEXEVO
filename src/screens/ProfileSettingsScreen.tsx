@@ -14,6 +14,7 @@ import {
   Modal,
   FlatList,
   Pressable,
+  ActivityIndicator,
 } from "react-native";
 import {
   findCountry,
@@ -184,6 +185,7 @@ type ProfileData = {
     rankingValue?: string | null;
     hasRanking?: boolean | null;
     coachStudentRole?: string | null;
+    about?: string | null;
   } | null;
 };
 
@@ -383,6 +385,7 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
   }, [data.profile?.birthDate, birthDayInput, birthMonthInput, birthYearInput]);
   const [activeSection, setActiveSection] = useState<
     | "personal"
+    | "playerAbout"
     | "account"
     | "location"
     | "game"
@@ -400,6 +403,8 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
     | "bodyScanCapture"
     | null
   >(null);
+  const [aboutInput, setAboutInput] = useState("");
+  const [aboutSaving, setAboutSaving] = useState(false);
   /** Manual calibration wizard values (device-only until the backend stores them). */
   const [wizExtras, setWizExtras] = useState<Extras>(EMPTY_EXTRAS);
   const [wizSaving, setWizSaving] = useState(false);
@@ -558,6 +563,7 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
     syncBodyFields(body.profile?.heightCm ?? null, body.profile?.weightKg ?? null, bodyUnitsRef.current);
     const storedArea = body.profile?.areaLocation || "";
     setLocationInput(storedArea);
+    setAboutInput(typeof body.profile?.about === "string" ? body.profile.about : "");
     const area = splitAreaLocation(storedArea);
     setLocationCountry(area.country);
     setLocationCity(area.city);
@@ -1120,6 +1126,7 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
 
   const sectionTitleMap: Record<NonNullable<typeof activeSection>, string> = {
     personal: t("profileSettingsUi.personalData"),
+    playerAbout: t("inviteExtra.playerAboutTitle"),
     account: t("profileSettingsUi.account"),
     location: t("profileSettingsUi.location"),
     game: t("profileSettingsUi.gameSettings"),
@@ -1138,6 +1145,36 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
     bodyScanCapture: t("profileHub.scanCaptureTitle_front"),
     privacy: t("profileHub.privacyData"),
   };
+
+  async function savePlayerAbout() {
+    setAboutSaving(true);
+    try {
+      const res = await authClient
+        .$fetch<{ ok?: boolean; error?: string }>("/profile/basic", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            name: data.user?.name || undefined,
+            username: data.profile?.username || undefined,
+            about: aboutInput.trim().slice(0, 280),
+          }),
+        })
+        .catch(() => null);
+      const body = ((res as { data?: unknown } | null)?.data ?? res) as { ok?: boolean; error?: string } | null;
+      if (body?.error) {
+        Alert.alert(t("commonAlerts.error"), body.error);
+      } else {
+        setData((prev) => ({
+          ...prev,
+          profile: { ...(prev.profile ?? {}), about: aboutInput.trim().slice(0, 280) || null },
+        }));
+        Alert.alert(t("commonAlerts.saved"), t("inviteExtra.playerAboutSaved"));
+        onProfileUpdated?.();
+      }
+    } finally {
+      setAboutSaving(false);
+    }
+  }
   const currentTitle = activeSection ? sectionTitleMap[activeSection] : t("profileSettingsUi.profileEdit");
 
   function renderBodyFields() {
@@ -1223,6 +1260,61 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
     } else {
       navigation.navigate("Main", { screen: "AICoach" });
     }
+  }
+
+  if (activeSection === "playerAbout") {
+    return (
+      <View style={styles.screenRoot}>
+        {profileChromeHeader}
+        <KeyboardAwareScrollView
+          style={{ flex: 1, width: "100%" }}
+          contentContainerStyle={[
+            styles.subsectionScrollContent,
+            {
+              paddingHorizontal: pageHorizontalPad,
+              paddingTop: 12,
+              paddingBottom: 28,
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          bottomOffset={insets.bottom + 12}
+        >
+          <ProfileHubTitleBar title={currentTitle} onBack={() => setActiveSection(null)} />
+          <Text allowFontScaling={false} style={styles.profileEditSubtitle}>
+            {t("inviteExtra.playerAboutSub")}
+          </Text>
+          <TextInput
+            value={aboutInput}
+            onChangeText={(v) => setAboutInput(v.slice(0, 280))}
+            placeholder={t("inviteExtra.playerAboutPlaceholder")}
+            placeholderTextColor={theme.placeholderTextColor ?? theme.mutedForegroundColor}
+            style={styles.aboutInput}
+            multiline
+            textAlignVertical="top"
+            maxLength={280}
+          />
+          <Text allowFontScaling={false} style={styles.aboutCount}>
+            {aboutInput.length}/280
+          </Text>
+          <TouchableOpacity
+            style={[styles.aboutSaveBtn, aboutSaving && { opacity: 0.6 }]}
+            onPress={() => void savePlayerAbout()}
+            disabled={aboutSaving}
+            accessibilityRole="button"
+          >
+            {aboutSaving ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text allowFontScaling={false} style={styles.aboutSaveText}>
+                {t("common.save")}
+              </Text>
+            )}
+          </TouchableOpacity>
+        </KeyboardAwareScrollView>
+        <MainTabBarChrome activeTab="You" />
+      </View>
+    );
   }
 
   if (activeSection === "personal") {
@@ -2423,6 +2515,13 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
               testID={TEST_IDS.settingsSection("personal")}
             />
             <ProfileHubRow
+              title={t("inviteExtra.playerAboutTitle")}
+              subtitle={t("inviteExtra.playerAboutSub")}
+              icon="document-text-outline"
+              onPress={() => setActiveSection("playerAbout")}
+              testID={TEST_IDS.settingsSection("playerAbout")}
+            />
+            <ProfileHubRow
               title={t("profileHub.bodyMeasurements")}
               subtitle={t("profileHub.bodyMeasurementsSub")}
               iconImage={HUB_ICONS.body}
@@ -2676,6 +2775,40 @@ function getStyles(theme: any) {
       color: "#86A7D2",
       fontFamily: theme.regularFont,
       fontSize: 13,
+    },
+    aboutInput: {
+      marginTop: 14,
+      minHeight: 140,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: "rgba(0, 102, 255, 0.45)",
+      backgroundColor: "rgba(0, 10, 30, 0.55)",
+      color: "#FFFFFF",
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontFamily: theme.regularFont,
+      fontSize: 15,
+      lineHeight: 22,
+    },
+    aboutCount: {
+      marginTop: 8,
+      alignSelf: "flex-end",
+      color: "#86A7D2",
+      fontFamily: theme.regularFont,
+      fontSize: 12,
+    },
+    aboutSaveBtn: {
+      marginTop: 18,
+      height: 48,
+      borderRadius: 14,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "#00BBFF",
+    },
+    aboutSaveText: {
+      color: "#FFFFFF",
+      fontFamily: theme.semiBoldFont,
+      fontSize: 16,
     },
     profileEditTitleRow: {
       flexDirection: "row",

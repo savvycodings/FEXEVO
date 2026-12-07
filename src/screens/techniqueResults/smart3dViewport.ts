@@ -22,6 +22,11 @@ type Options = {
   /** Live 3D stages orbit in elevation; captured media can only move vertically. */
   onElevation?: (deltaFraction: number) => void
   moveMode?: boolean
+  /**
+   * When true, ignore vertical drag (no elevation / no crop pan).
+   * Used on Player/Pro orbit so the stage only turns left–right.
+   */
+  lockVertical?: boolean
   initialCrop?: Smart3DCrop
   onInteractionActiveChange?: (active: boolean) => void
   onZoomChange: (crop: Smart3DCrop) => void
@@ -97,11 +102,19 @@ export function useSmart3DViewport(options: Options) {
         if (previous?.kind === 'drag' && previous.id === a.identifier) {
           const dx = (a.pageX - previous.pageX) / width
           const dy = (a.pageY - previous.pageY) / height
-          if (handlers.current.moveMode) changeCrop(CENTER, { x: CENTER.x + dx, y: CENTER.y + dy }, 1)
-          else {
+          if (handlers.current.moveMode) {
+            // Move-camera mode: allow pan, but honor vertical lock when set.
+            if (handlers.current.lockVertical) {
+              if (dx) changeCrop(CENTER, { x: CENTER.x + dx, y: CENTER.y }, 1)
+            } else {
+              changeCrop(CENTER, { x: CENTER.x + dx, y: CENTER.y + dy }, 1)
+            }
+          } else {
             if (dx) handlers.current.onOrbit(dx)
-            if (dy && handlers.current.onElevation) handlers.current.onElevation(dy)
-            else if (dy) changeCrop(CENTER, { x: CENTER.x, y: CENTER.y + dy }, 1)
+            if (dy && !handlers.current.lockVertical) {
+              if (handlers.current.onElevation) handlers.current.onElevation(dy)
+              else changeCrop(CENTER, { x: CENTER.x, y: CENTER.y + dy }, 1)
+            }
           }
         }
         gesture.current = { kind: 'drag', id: a.identifier, pageX: a.pageX, pageY: a.pageY }

@@ -160,6 +160,22 @@ export type MainStackParamList = {
   ClubDetail: { clubId: ClubId };
   /** A player's profile from Friends › Ranking (on top of the People screen). */
   LeaderboardPlayer: LeaderboardPlayerParams;
+  /** Side-by-side score compare (friend spill / My Friends). */
+  FriendCompare: {
+    friendUserId: string;
+    friendName: string;
+    friendImageUri: string | null;
+    friendAreaLocation: string | null;
+  };
+  /** Discover people to follow / friend (from friends spill plus). */
+  DiscoverPeople: undefined;
+  /** Coach-style public profile for a non-coach player. */
+  PlayerProfile: {
+    userId: string;
+    name?: string;
+    imageUri?: string | null;
+    areaLocation?: string | null;
+  };
   /** Country page from Friends › Ranking › Country: stats, top players, clubs, about. */
   CountryRanking: { code: string; name?: string };
   CoachDetail: { coachId: CoachId | string; coachName?: string; coachImageUri?: string | null };

@@ -27,6 +27,9 @@ const TIP_KEYS = [
 export type BodyScanUploadPackage = {
   photos: Partial<Record<ScanCaptureStep, string | null>>;
   videoUri: string | null;
+  /** Optional trim window (ms) from the Happy-with-this review step. */
+  trimStartMs?: number;
+  trimEndMs?: number;
 };
 
 /** Processing UI — animates 0→100%, then advances to model view (UI-only for now). */
@@ -59,6 +62,8 @@ export function BodyScanProcessingScreen({
           Object.entries(scanAssets.photos).map(([k, v]) => [k, v ? "set" : null])
         ),
         hasVideo: Boolean(scanAssets.videoUri),
+        trimStartMs: scanAssets.trimStartMs,
+        trimEndMs: scanAssets.trimEndMs,
       });
     }
   }, [scanAssets]);

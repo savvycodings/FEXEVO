@@ -135,7 +135,8 @@ export function CoachHome({
     }, [load])
   )
 
-  const [periodDays, setPeriodDays] = useState<PeriodDays>(30)
+  /** Locked to last 7 days — period picker removed from the home card for now. */
+  const periodDays: PeriodDays = 7
   const firstName = displayName.trim().split(/\s+/)[0] || t('technique.home.player')
   const hasHistory = ready && ((history?.length ?? 0) > 0 || latest != null)
   const newest = history?.[0] ?? null
@@ -158,7 +159,7 @@ export function CoachHome({
       const age = now - at
       return age > minDays * day && age <= maxDays * day
     })
-  const period = PERIODS.find((p) => p.days === periodDays) ?? PERIODS[1]
+  const period = PERIODS.find((p) => p.days === periodDays) ?? PERIODS[0]!
   const periodItems = inWindow(-1, period.days)
   const priorItems = inWindow(period.days, period.days * 2)
   let delta: number | null = null
@@ -293,8 +294,6 @@ export function CoachHome({
           delta={delta}
           deltaCaption={deltaCaption}
           bars={bars}
-          periodDays={period.days}
-          onPeriodChange={setPeriodDays}
           fonts={theme}
         />
       ) : null}
@@ -780,7 +779,7 @@ function MetricChips({
 
 type PeriodDays = 7 | 30 | 90
 
-/** Windows the performance card can show; each is compared with the window just before it. */
+/** Home performance window (fixed to 7 days; 30/90 kept for typing/legacy). */
 const PERIODS: { days: PeriodDays; labelKey: string; vsKey: string }[] = [
   { days: 7, labelKey: 'technique.home.last7', vsKey: 'technique.home.vsLastWeek' },
   { days: 30, labelKey: 'technique.home.last30', vsKey: 'technique.home.vsLastMonth' },
@@ -792,21 +791,15 @@ function PerformanceCard({
   delta,
   deltaCaption,
   bars,
-  periodDays,
-  onPeriodChange,
   fonts,
 }: {
   score: number | null
   delta: number | null
   deltaCaption: string
   bars: number[]
-  periodDays: PeriodDays
-  onPeriodChange: (days: PeriodDays) => void
   fonts: Fonts
 }) {
   const { t } = useTranslation()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const current = PERIODS.find((p) => p.days === periodDays) ?? PERIODS[1]
   const shown = score == null ? null : Math.round(Math.max(0, Math.min(100, score)))
   const deltaLabel =
     delta == null ? null : `${delta > 0 ? '+' : ''}${delta}%`
@@ -828,49 +821,13 @@ function PerformanceCard({
           >
             {t('technique.home.performance')}
           </Text>
-          <Pressable
-            onPress={() => setMenuOpen((open) => !open)}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: menuOpen }}
-            hitSlop={6}
-            style={styles.windowPill}
-            testID="home-performance-period"
-          >
+          <View style={styles.windowPill} testID="home-performance-period">
             <Ionicons name="calendar-outline" size={14} color="#FFFFFF" />
             <Text allowFontScaling={false} style={[styles.windowText, { fontFamily: fonts.regularFont }]}>
-              {t(current.labelKey)}
+              {t('technique.home.last7')}
             </Text>
-            <Ionicons name={menuOpen ? 'chevron-up' : 'chevron-down'} size={12} color="#FFFFFF" />
-          </Pressable>
-        </View>
-        {menuOpen ? (
-          <View style={styles.periodMenu} accessibilityRole="tablist">
-            {PERIODS.map((p) => {
-              const on = p.days === periodDays
-              return (
-                <Pressable
-                  key={p.days}
-                  onPress={() => {
-                    onPeriodChange(p.days)
-                    setMenuOpen(false)
-                  }}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                  style={[styles.periodOption, on && styles.periodOptionOn]}
-                  testID={`home-performance-period-${p.days}`}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    numberOfLines={1}
-                    style={[styles.periodOptionText, on && styles.periodOptionTextOn, { fontFamily: fonts.mediumFont }]}
-                  >
-                    {t(p.labelKey)}
-                  </Text>
-                </Pressable>
-              )
-            })}
           </View>
-        ) : null}
+        </View>
         <View style={styles.performanceBody}>
           <ScoreRing score={shown} font={fonts.mediumFont ?? fonts.semiBoldFont} size={102} accent />
           <View style={styles.deltaCol}>
