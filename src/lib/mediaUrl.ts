@@ -12,8 +12,8 @@ function apiHost(): string {
 }
 
 /**
- * Filmed / curated media (train clips, pro-library source). When the API is ngrok'd to a laptop
- * without the Railway volume, fall back to production so Save & Track still plays.
+ * Filmed / curated media (train clips, pro-library source + Ideal Form renders).
+ * When the API is ngrok'd to a laptop without that volume, fall back to production.
  */
 function filmedMediaHost(): string {
   const explicit = (process.env.EXPO_PUBLIC_TRAIN_MEDIA_URL || process.env.EXPO_PUBLIC_MEDIA_BASE_URL || '')
@@ -31,9 +31,10 @@ function techniqueVideoHost(): string {
 }
 
 /**
- * Seedance / hologram outputs are written on the API machine. Behind ngrok that is the laptop —
- * rewriting these to Railway 404s ExoPlayer (InvalidResponseCodeException).
- * Optional EXPO_PUBLIC_MEDIA_BASE_URL overrides (same as filmed when set).
+ * Per-analysis Seedance outputs are written on the API machine. Behind local-auth ngrok that
+ * is this laptop — rewriting those to Railway 404s ExoPlayer.
+ * Shared Ideal Form `/pro-library/*` renders live on the volume (Railway), not this laptop.
+ * Optional EXPO_PUBLIC_MEDIA_BASE_URL overrides.
  */
 function generatedMediaHost(): string {
   const explicit = (process.env.EXPO_PUBLIC_MEDIA_BASE_URL || '').trim().replace(/\/+$/, '')
@@ -41,17 +42,14 @@ function generatedMediaHost(): string {
   return apiHost()
 }
 
-/** Player/Ideal Seedance stills + orbits written by the API process. */
+/** Player Seedance stills + orbits written by this API process (not shared pro-library). */
 function isGeneratedHologramPath(p: string): boolean {
-  if (p.startsWith('/uploads/technique-holograms/')) return true
-  // Shared Ideal renders under /pro-library/*.mp4 — not /pro-library/source filmed clips.
-  if (p.startsWith('/pro-library/') && !p.startsWith('/pro-library/source/')) return true
-  return false
+  return p.startsWith('/uploads/technique-holograms/')
 }
 
 /**
  * Resolve `/uploads/...` paths to absolute URLs for `<Image />` / ExoPlayer.
- * Hologram orbits stay on the API host; filmed train/pro-library source may use Railway.
+ * Player holograms stay on the API host; train + Ideal Form pro-library use the volume host.
  */
 export function resolveUploadUrl(path: string | null | undefined): string | null {
   if (!path) return null
