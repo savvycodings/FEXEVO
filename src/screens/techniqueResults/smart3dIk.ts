@@ -350,19 +350,31 @@ export function applyIkRetarget(
       lower.updateWorldMatrix(true, false)
     }
 
+    // Rigid shoe: NEVER aim Foot at toe/heel (flat or 3D). That twist folds the
+    // skinned sole into itself (see Compare t≈0.68 back foot). Keep Foot + Toe at
+    // bind under the shin — ankle motion is LowerLeg only (knee→ankle).
     const foot = bonesByName.get(leg.foot)
     const bindF = bind.get(leg.foot)
-    const restF = restDirs.get(leg.foot)
-    const tip =
-      pose.joints.get(`${leg.side}_FOOT_INDEX`) ?? pose.joints.get(`${leg.side}_HEEL`)
-    if (foot && bindF && restF && ankle && tip) {
-      stickWorld(ankle, spaceRoot, _worldA)
-      stickWorld(tip, spaceRoot, _worldB)
-      const d = _worldB.sub(_worldA)
-      if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(foot, bindF, restF, d.normalize(), 1)
-        aimed++
-      }
+    const posF = bindPos?.get(leg.foot)
+    if (foot && bindF) {
+      foot.quaternion.copy(bindF)
+      if (posF) foot.position.copy(posF)
+      foot.updateMatrix()
+      foot.updateWorldMatrix(true, false)
+      aimed++
+    }
+  }
+
+  // Toe bones never articulate — hard lock bind (after Foot so hierarchy is stable).
+  for (const toeName of ['LeftToeBase', 'RightToeBase'] as const) {
+    const toe = bonesByName.get(toeName)
+    const q = bind.get(toeName)
+    const p = bindPos?.get(toeName)
+    if (toe && q) {
+      toe.quaternion.copy(q)
+      if (p) toe.position.copy(p)
+      toe.updateMatrix()
+      aimed++
     }
   }
 

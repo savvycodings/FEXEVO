@@ -36,12 +36,17 @@ import {
 } from './smart3dPoseAlign'
 import { measureRigCalibration, type RigCalibration } from './smart3dRigCalib'
 import { lerpRootTravelMeters, strokeRootRef } from './smart3dRootTravel'
-import { Smart3DRacket } from './smart3dRacket'
 import { warpPlayTime } from './smart3dWarp'
 import { useSmart3DViewport } from './smart3dViewport'
 import { Smart3DJointInspector, type Inspection, type JointStatus } from './Smart3DJointInspector'
 import { makeNativeJointProbe } from './smart3dJointVisibility'
 import { FIT, MAX_ZOOM, MIN_ZOOM, clampPitch, orbitCamera, type Smart3DCrop } from './smart3dCameraMath'
+import {
+  leftRigUsesRightFallback,
+  rigHandFromSide,
+  rigModuleIdForHand,
+  type RigHand,
+} from './smart3dRigAssets'
 
 // Fiber's bundled dev reconciler logs render timings with performance.clearMeasures,
 // which React Native's performance object does not have.
@@ -53,12 +58,6 @@ if (typeof navigator !== 'undefined' && typeof navigator.userAgent !== 'string')
   Object.defineProperty(navigator, 'userAgent', { value: 'ReactNative', configurable: true })
 }
 
-/**
- * Rigged Meshy padel player (v13 CLEAN): 22-joint skinned humanoid. Designer shipped male only
- * for now — Ideal Form + player (and female profiles) share this mesh until silver/female land.
- */
-const RIGGED_PLAYER = require('../../../assets/smart3d/models/player-rigged-v13.glb')
-
 export type FigureGender = 'male' | 'female'
 
 /** Male unless the profile says Female (Other / Prefer not to say / unset use male). */
@@ -68,12 +67,13 @@ export function figureGender(profileGender: string | null | undefined): FigureGe
 
 type RigGltf = { scene: THREE.Object3D }
 
-/** Cache one parsed rig so Ideal + Your Shot never double-fetch the module id. */
-let riggedGltfPromise: Promise<RigGltf> | null = null
+/** Per-module parse cache so left + right (or Ideal + player) never double-fetch. */
+const riggedGltfByModule = new Map<number, Promise<RigGltf>>()
 
 function loadRiggedGltf(moduleId: number): Promise<RigGltf> {
-  if (!riggedGltfPromise) {
-    riggedGltfPromise = (async () => {
+  let pending = riggedGltfByModule.get(moduleId)
+  if (!pending) {
+    pending = (async () => {
       const asset = Asset.fromModule(moduleId)
       await asset.downloadAsync()
       if (!asset.localUri) throw new Error('[smart3d] glb localUri missing')
@@ -84,18 +84,20 @@ function loadRiggedGltf(moduleId: number): Promise<RigGltf> {
       const buffer = await res.arrayBuffer()
       return (await new GLTFLoader().parseAsync(buffer, '')) as RigGltf
     })().catch((e) => {
-      riggedGltfPromise = null
+      riggedGltfByModule.delete(moduleId)
       throw e
     })
+    riggedGltfByModule.set(moduleId, pending)
   }
-  return riggedGltfPromise
+  return pending
 }
 
-/** Load the shared v13 rig once outside useLoader, then clone per figure. */
+/** Load the handedness-selected v13 rig once outside useLoader, then clone per figure. */
 function useRiggedGltf(moduleId: number): RigGltf | null {
   const [gltf, setGltf] = useState<RigGltf | null>(null)
   useEffect(() => {
     let cancelled = false
+    setGltf(null)
     loadRiggedGltf(moduleId)
       .then((g) => {
         if (!cancelled) setGltf(g)
@@ -175,7 +177,8 @@ function Figure({
   racketSide = 'RIGHT',
   strokeOverride = null,
   showDebugStick = false,
-  showRacket = true,
+  /** Procedural circle paddle — off; racket is baked into the GLB. */
+  showRacket = false,
   inspectBone,
   onJointStatus,
 }: {
@@ -259,7 +262,8 @@ function Figure({
       const driven = ['LeftUpperArm', 'LeftLowerArm', 'RightUpperArm', 'RightLowerArm', 'LeftUpperLeg', 'RightUpperLeg']
       const hit = driven.filter((n) => bonesByName.has(n)).length
       console.log(
-        `[smart3d] rig bones=${bonesByName.size} skinned=${skinnedMeshes.length} drivenMatch=${hit}/${driven.length} hipH=${calib.hipHeight.toFixed(3)} thigh=${calib.thighLen.toFixed(3)}`
+        `[smart3d] rig bones=${bonesByName.size} skinned=${skinnedMeshes.length} drivenMatch=${hit}/${driven.length} ` +
+          `hipH=${calib.hipHeight.toFixed(3)} thigh=${calib.thighLen.toFixed(3)}`
       )
     }
     return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib, baseScale, basePos }
@@ -333,8 +337,11 @@ function Figure({
     lastSampleT.current = sampleT
     const step = Math.min(Math.max(delta, 0), 1 / 20)
     // Light smoothing only — heavy EMA made the mesh drift away from PoseScrub (raw MP).
+    // Never soften Foot/Toe — EMA was reintroducing crumple after flat-foot IK.
     const armBone = /Arm|Hand/
+    const lockFoot = /Foot|Toe/
     for (const [name, bone] of prepared.bonesByName) {
+      if (lockFoot.test(name)) continue
       const rate = armBone.test(name) ? 28 : 36
       const alpha = jumped ? 1 : 1 - Math.exp(-step * rate)
       let slot = smoothPose.current.get(name)
@@ -410,6 +417,7 @@ function Figure({
         }
         // Shared with Ideal: hybrid remaps world legs into the image frame first, so
         // this flip never has to be skipped (skipping broke legs backward vs torso).
+        // Bind-space flip only (XZ) — never rename LEFT↔RIGHT; that crosses limbs.
         if (aligned) aligned = flipAlignedPoseY180(aligned)
         // Light stick EMA — PoseScrub shows raw MP; mesh must track it, not a lagged hybrid.
         // Also softens root travel (~0.55) so the loop doesn't stutter L/R.
@@ -555,21 +563,11 @@ function Figure({
     }
   }, -1)
 
-  const handBoneName = racketSide === 'LEFT' ? 'LeftHand' : 'RightHand'
-  const handBone =
-    prepared.bonesByName.get(handBoneName) ??
-    prepared.bonesByName.get(`mixamorig:${handBoneName}`) ??
-    prepared.bonesByName.get(`mixamorig${handBoneName}`) ??
-    null
-
   return (
     <>
     {/* Stick + mesh share this group — same lab architecture (one space, model follows stick). */}
     <group ref={group}>
       <primitive object={prepared.root} />
-      {showRacket ? (
-        <Smart3DRacket handBone={handBone} side={racketSide} silver={silver} />
-      ) : null}
       {showDebugStick ? <Smart3DDebugStick poseRef={stickPoseRef} /> : null}
     </group>
     {inspectionActive ? <group ref={marker} visible={false}>
@@ -725,6 +723,8 @@ type Props = {
   showDebugStick?: boolean
   /** Attach padel racket proxy to the striking hand. */
   showRacket?: boolean
+  /** Yaw restored by reset — filmed shot angle (see `figureYawForShot`). */
+  homeYaw?: number
   testID?: string
 }
 
@@ -756,7 +756,8 @@ export function Smart3DModels({
   idealFps = null,
   idealStrokeOverride = null,
   showDebugStick = false,
-  showRacket = true,
+  showRacket = false,
+  homeYaw = Math.PI,
   testID,
 }: Props) {
   const { t } = useTranslation()
@@ -776,7 +777,17 @@ export function Smart3DModels({
   const onPlayTimeRef = useRef(onPlayTime)
   onPlayTimeRef.current = onPlayTime
   const side = arrangement === 'side'
-  const sharedGltf = useRiggedGltf(RIGGED_PLAYER)
+  // Profile dominant hand → LEFT/RIGHT racketSide → which skinned GLB to load.
+  const rigHand: RigHand = rigHandFromSide(racketSide)
+  const rigModuleId = useMemo(() => rigModuleIdForHand(rigHand), [rigHand])
+  const sharedGltf = useRiggedGltf(rigModuleId)
+  useEffect(() => {
+    if (!__DEV__) return
+    console.log(
+      `[smart3d] rig hand=${rigHand} racketSide=${racketSide}` +
+        (leftRigUsesRightFallback() ? ' (L/R GLB slots share one file until dedicated assets land)' : '')
+    )
+  }, [rigHand, racketSide])
 
   const swingSeconds = useMemo(
     () => swingDurationSeconds(poseFrames, impactFrame, fps, racketSide, strokeOverride),
@@ -825,7 +836,7 @@ export function Smart3DModels({
   const resetCamera = () => {
     viewport.reset()
     view.current.pitch = cameraWindow.current.pitch = 0
-    view.current.target = view.current.shown = 0
+    view.current.target = view.current.shown = homeYaw
     setMoveMode(false)
     cameraWindow.current.apply?.()
     view.current.kick?.()

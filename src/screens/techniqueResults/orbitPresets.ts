@@ -36,6 +36,38 @@ export function cameraYaw(viewId: string | null | undefined): number {
   return CAMERA_YAW[viewId ?? ''] ?? 0
 }
 
+/**
+ * GLB turn offset so the chest faces the stage camera when `FACE_CAM = π`
+ * (v13 bind faces +Z; π alone shows the back at shown=0).
+ */
+export const FIGURE_FACE_FRONT = Math.PI
+
+/**
+ * Initial / "View" yaw for Compare: match the filmed shot angle so the figure
+ * starts looking like the video (side shot → side-on, front → face-on, etc.).
+ */
+export function figureYawForShot(viewId: string | null | undefined): number {
+  const filmedRad = (cameraYaw(viewId) * Math.PI) / 180
+  return FIGURE_FACE_FRONT - filmedRad
+}
+
+/** Yaw for View / Front / Side chips (Front = face-on, Side = 90° from face-on). */
+export function figureYawForPreset(
+  preset: OrbitPreset,
+  viewId?: string | null | undefined
+): number {
+  switch (preset) {
+    case 'view':
+      return figureYawForShot(viewId)
+    case 'front':
+      return FIGURE_FACE_FRONT
+    case 'side':
+      return FIGURE_FACE_FRONT - Math.PI / 2
+    default:
+      return figureYawForShot(viewId)
+  }
+}
+
 function torso(kp: HologramKeypoints) {
   const ls = kp.left_shoulder
   const rs = kp.right_shoulder

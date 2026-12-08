@@ -52,8 +52,13 @@ import { useSessionData } from '../../context/SessionDataContext'
 import { JointDetailView } from './JointDetailView'
 import { KineticChainTimingView } from './KineticChainTiming'
 import { BodyPartIcon, BodyPartRail, BODY_RAIL_GAP, BODY_RAIL_W, type BodyPartId } from './BodyPartRail'
-import { strikingSideFromProfile } from '../../lib/dominantHand'
-import { orbitFraction, type OrbitPreset } from './orbitPresets'
+import { strikingSideFromShot } from '../../lib/dominantHand'
+import {
+  figureYawForPreset,
+  figureYawForShot,
+  orbitFraction,
+  type OrbitPreset,
+} from './orbitPresets'
 import { figureGender, Smart3DModels, type FigureView } from './Smart3DModels'
 import { useSmart3DViewport } from './smart3dViewport'
 import { Smart3DSample } from './Smart3DSample'
@@ -431,12 +436,6 @@ function OverlayProOrbit({
   )
 }
 
-/** GLB figure turn for each Overlay view button. */
-const PRESET_YAW: Record<OrbitPreset, number> = {
-  view: -Math.PI / 5,
-  front: 0,
-  side: -Math.PI / 2,
-}
 
 /** Compare card header half — Ideal Form left, Your Shot right (Figma 6196:105249). */
 function CompareHead({
@@ -495,13 +494,26 @@ export function Smart3DView({
   const { profileGender, profileDominantHand } = useSessionData()
   const gender = figureGender(profileGender)
   /**
-   * Racket tether: profile dominant hand only (right → RightHand, left → LeftHand).
-   * Do NOT fall back to pose/YOLO — on backhands YOLO often tags the far side and
-   * wrongly parks the paddle on the non-dominant hand.
+   * Paddle + rig hand for THIS shot: vote YOLO `racket_hand` / racket↔wrist near impact,
+   * then profile dominant hand, then right. Fixes “profile says left but this clip is right”.
    */
   const strikingSide = useMemo((): 'LEFT' | 'RIGHT' => {
-    return strikingSideFromProfile(profileDominantHand, 'RIGHT')
-  }, [profileDominantHand])
+    const side = strikingSideFromShot(poseFrames, impactFrame ?? null, profileDominantHand, 'RIGHT')
+    if (__DEV__) {
+      const hands = (poseFrames ?? []).reduce(
+        (acc, f) => {
+          if (f.racket_hand === 'left') acc.l++
+          if (f.racket_hand === 'right') acc.r++
+          return acc
+        },
+        { l: 0, r: 0 }
+      )
+      console.log(
+        `[smart3d] strikingSide=${side} racket_hand votes L=${hands.l} R=${hands.r} profile=${profileDominantHand ?? 'none'}`
+      )
+    }
+    return side
+  }, [poseFrames, impactFrame, profileDominantHand])
   const timing = useMemo(
     () => (poseFrames?.length ? kineticChainTiming(poseFrames, impactFrame, fps, strikingSide) : null),
     [poseFrames, impactFrame, fps, strikingSide]
@@ -619,7 +631,7 @@ export function Smart3DView({
     if (__DEV__) {
       const qa = reincarnationQaSummary(poseFrames, impactFrame ?? null)
       console.log(
-        `[smart3d:qa] frames=${qa.frameCount} world=${qa.worldCount} worldOk=${qa.worldOk} impact=${qa.hasImpact} racket=${qa.racketCount} side=${side} profileHand=${profileDominantHand ?? 'none'} ` +
+        `[smart3d:qa] frames=${qa.frameCount} world=${qa.worldCount} worldOk=${qa.worldOk} impact=${qa.hasImpact} racket=${qa.racketCount} side=${side} (shot racket_hand→wrist, else profile=${profileDominantHand ?? 'none'}) ` +
           `playerBones=${playerBones ? `${playerBones.samples.length}(w=${playerBones.usedWorld} c=${playerBones.contactAt.toFixed(2)})` : 0} ` +
           `idealBones=${idealBones ? `${idealBones.samples.length}(w=${idealBones.usedWorld} c=${idealBones.contactAt.toFixed(2)})` : 0}`
       )
@@ -666,11 +678,19 @@ export function Smart3DView({
    * across Player / Overlay / Compare.
    */
   const [viewPreset, setViewPreset] = useState<OrbitPreset>('view')
-  useEffect(() => setViewPreset('view'), [analysisId])
+  /** Home yaw = filmed shot angle (not the character’s back). */
+  const homeYaw = useMemo(() => figureYawForShot(viewId), [viewId])
+  useEffect(() => {
+    setViewPreset('view')
+    const v = figureView.current
+    v.target = homeYaw
+    v.shown = homeYaw
+    v.kick?.()
+  }, [analysisId, homeYaw, figureView])
   const applyViewPreset = (id: OrbitPreset) => {
     setViewPreset(id)
     const v = figureView.current
-    const goal = PRESET_YAW[id]
+    const goal = figureYawForPreset(id, viewId)
     v.target = goal + 2 * Math.PI * Math.round((v.target - goal) / (2 * Math.PI))
     v.kick?.()
   }
@@ -1485,7 +1505,8 @@ export function Smart3DView({
               idealFps={idealPro?.fps ?? fps}
               idealStrokeOverride={idealPro?.stroke}
               showDebugStick={showDebugStick}
-              showRacket
+              showRacket={false}
+              homeYaw={homeYaw}
               testID="smart3d-compare-glb"
             />
             {playMetrics.length ? (
@@ -1618,7 +1639,8 @@ export function Smart3DView({
           idealStrokeOverride={idealPro?.stroke}
           strokeOverride={playerStroke}
           showDebugStick={showDebugStick}
-          showRacket
+          showRacket={false}
+          homeYaw={homeYaw}
           testID="smart3d-overlay-glb"
         >
           <View style={styles.overlayLegend} pointerEvents="none">

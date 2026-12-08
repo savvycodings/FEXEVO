@@ -3,20 +3,27 @@ import { useFrame } from '@react-three/fiber/native'
 import * as THREE from 'three'
 
 type Props = {
-  /** Striking-hand bone; racket follows this after each IK solve. */
+  /** Striking-hand bone; racket is parented under this bone. */
   handBone: THREE.Bone | null
-  /** Which hand the paddle is glued to — mirrors layout for LeftHand. */
+  /** Which hand the paddle is glued to — Mixamo outward axis. */
   side?: 'LEFT' | 'RIGHT'
   /** Soften Ideal silver vs player blue. */
   silver?: boolean
 }
 
 /**
- * Lightweight padel-racket proxy parented in world to the striking hand.
- * Grip sits at the hand; shaft + head extend along the hand rest (+X Right / −X Left).
+ * Padel-racket proxy as a **child of the striking hand bone**.
+ *
+ * Important: do NOT copy `hand.matrixWorld` into a sibling under the figure
+ * group. That group is yawed by FACE_CAM (π); writing world transforms into
+ * local space applies the yaw twice (π·π = I) and mirrors the paddle onto the
+ * opposite hand — which looked like a permanent left-hand racket on right-hand
+ * shots (Ideal + Your Shot).
  */
 export function Smart3DRacket({ handBone, side = 'RIGHT', silver = false }: Props) {
   const group = useRef<THREE.Group>(null)
+  /** Mixamo: Left chain +X, Right chain −X — extend outward, not across the chest. */
+  const sx = side === 'LEFT' ? 1 : -1
   const mat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -30,7 +37,6 @@ export function Smart3DRacket({ handBone, side = 'RIGHT', silver = false }: Prop
   )
 
   const parts = useMemo(() => {
-    const sx = side === 'LEFT' ? -1 : 1
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.14, 10), mat)
     grip.rotation.z = Math.PI / 2
     grip.position.set(sx * 0.07, 0, 0)
@@ -58,7 +64,28 @@ export function Smart3DRacket({ handBone, side = 'RIGHT', silver = false }: Prop
     face.position.set(sx * 0.32, 0, 0)
 
     return { grip, throat, head, face }
-  }, [mat, silver, side])
+  }, [mat, silver, sx])
+
+  // Attach under the hand bone so FACE_CAM / figure yaw cannot mirror L/R.
+  useLayoutEffect(() => {
+    const g = group.current
+    if (!g) return
+    if (!handBone) {
+      g.removeFromParent()
+      g.visible = false
+      return
+    }
+    if (g.parent !== handBone) {
+      handBone.add(g)
+    }
+    g.position.set(sx * 0.04, -0.02, 0)
+    g.quaternion.identity()
+    g.scale.set(1, 1, 1)
+    g.visible = true
+    return () => {
+      g.removeFromParent()
+    }
+  }, [handBone, sx])
 
   useLayoutEffect(() => {
     return () => {
@@ -73,18 +100,16 @@ export function Smart3DRacket({ handBone, side = 'RIGHT', silver = false }: Prop
 
   useFrame(() => {
     const g = group.current
-    const hand = handBone
-    if (!g || !hand) {
-      if (g) g.visible = false
+    if (!g) return
+    if (!handBone) {
+      g.visible = false
       return
     }
+    // Keep glued if something reparented the bone hierarchy during clone/IK.
+    if (g.parent !== handBone) handBone.add(g)
     g.visible = true
-    hand.updateWorldMatrix(true, false)
-    hand.matrixWorld.decompose(g.position, g.quaternion, _scale)
-    // Slight grip offset in hand local → world (mirrored for left hand)
-    const sx = side === 'LEFT' ? -1 : 1
-    _off.set(sx * 0.04, -0.02, 0).applyQuaternion(g.quaternion)
-    g.position.add(_off)
+    g.position.set(sx * 0.04, -0.02, 0)
+    g.quaternion.identity()
   })
 
   return (
@@ -96,6 +121,3 @@ export function Smart3DRacket({ handBone, side = 'RIGHT', silver = false }: Prop
     </group>
   )
 }
-
-const _scale = new THREE.Vector3()
-const _off = new THREE.Vector3()

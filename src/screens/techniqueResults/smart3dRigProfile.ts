@@ -49,8 +49,9 @@ export type BioJoints = {
  * Apply order: feet → knees → hips → torso → arms → wrists.
  */
 export const V13_HINGES: Array<RigHinge & { joint: keyof BioJoints }> = [
-  { bone: 'LeftFoot', joint: 'footFlexL', axis: [1, 0, 0], maxRad: 0.6, weight: 0.85 },
-  { bone: 'RightFoot', joint: 'footFlexR', axis: [1, 0, 0], maxRad: 0.6, weight: 0.85 },
+  // Feet stay flat in stick-IK; hinge fallback also keeps soles rigid (weight 0).
+  { bone: 'LeftFoot', joint: 'footFlexL', axis: [1, 0, 0], maxRad: 0.6, weight: 0 },
+  { bone: 'RightFoot', joint: 'footFlexR', axis: [1, 0, 0], maxRad: 0.6, weight: 0 },
   // QA knees +X — open to ~100° stress
   { bone: 'LeftLowerLeg', joint: 'kneeL', axis: [1, 0, 0], maxRad: 1.75, weight: 1 },
   { bone: 'RightLowerLeg', joint: 'kneeR', axis: [1, 0, 0], maxRad: 1.75, weight: 1 },
