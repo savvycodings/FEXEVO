@@ -29,8 +29,6 @@ import type { ActivitySession } from '../lib/activitySession'
 import { getMainStackNavigation } from '../lib/mainStackNavigation'
 import { fetchCoachSubmissions, type CoachSubmission } from '../lib/coachSubmissionsApi'
 import { ActivitiesVideoAnalysis } from './ActivitiesVideoAnalysis'
-import { Smart3DSkeletonLab } from './techniqueResults/Smart3DSkeletonLab'
-import { Smart3DIdealFormLab } from './techniqueResults/Smart3DIdealFormLab'
 import { SegmentedPills } from './progress/SegmentedPills'
 import { ShotsTitleRow } from './activities/shots/ShotsTitleRow'
 import { ShotCard } from './activities/shots/ShotCard'
@@ -449,10 +447,6 @@ export function ActivitiesCalendarFlow({
   const [shotsCategory, setShotsCategory] = useState<ShotsCategoryFilter>(null)
   const [shotsSort, setShotsSort] = useState<ShotsSort>('newest')
   const [shotsFilterOpen, setShotsFilterOpen] = useState(false)
-  /** TEMP — baked stick|model lab (original). */
-  const [skeletonLabOpen, setSkeletonLabOpen] = useState(false)
-  /** TEMP — Ideal Form pose test (Pro / world-ref). */
-  const [idealFormLabOpen, setIdealFormLabOpen] = useState(false)
   const [coachSubmissions, setCoachSubmissions] = useState<CoachSubmission[]>([])
 
   /** Re-pressing the Activities tab closes an open shot/day detail (back to main page). */
@@ -774,24 +768,6 @@ export function ActivitiesCalendarFlow({
     )
   }
 
-  if (layout === 'shots' && skeletonLabOpen) {
-    return (
-      <Smart3DSkeletonLab
-        fontFamily={theme.mediumFont}
-        onClose={() => setSkeletonLabOpen(false)}
-      />
-    )
-  }
-
-  if (layout === 'shots' && idealFormLabOpen) {
-    return (
-      <Smart3DIdealFormLab
-        fontFamily={theme.mediumFont}
-        onClose={() => setIdealFormLabOpen(false)}
-      />
-    )
-  }
-
   if (layout === 'shots') {
     const pad = Math.max(16, Math.min(24, winW * 0.05))
     return (
@@ -827,65 +803,6 @@ export function ActivitiesCalendarFlow({
             activeFontFamily={theme.semiBoldFont}
             style={{ marginBottom: 18 }}
           />
-
-          {/* TEMP — original baked Stick|Model lab */}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setSkeletonLabOpen(true)}
-            style={{
-              alignSelf: 'stretch',
-              marginBottom: 10,
-              marginTop: -6,
-              minHeight: 44,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: '#0066FF',
-              backgroundColor: '#041641',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 12,
-            }}
-          >
-            <Text
-              allowFontScaling={false}
-              style={{
-                color: '#7AECFF',
-                fontFamily: theme.semiBoldFont,
-                fontSize: 14,
-              }}
-            >
-              TEMP · Skeleton | Model lab
-            </Text>
-          </Pressable>
-
-          {/* TEMP — Ideal Form pose test (separate from baked lab) */}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setIdealFormLabOpen(true)}
-            style={{
-              alignSelf: 'stretch',
-              marginBottom: 14,
-              minHeight: 44,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: '#3DDC97',
-              backgroundColor: '#042818',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 12,
-            }}
-          >
-            <Text
-              allowFontScaling={false}
-              style={{
-                color: '#3DDC97',
-                fontFamily: theme.semiBoldFont,
-                fontSize: 14,
-              }}
-            >
-              TEMP · Ideal Form test
-            </Text>
-          </Pressable>
 
           {error ? (
             <Text allowFontScaling={false} style={shotsStyles.errorInline}>

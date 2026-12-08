@@ -4,7 +4,6 @@ import {
   Animated,
   BackHandler,
   Image,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -17,7 +16,7 @@ import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av'
 import { Image as FrameImage } from 'expo-image'
 import { captureRef } from 'react-native-view-shot'
 import { useFocusEffect } from '@react-navigation/native'
-import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
@@ -61,7 +60,6 @@ import {
 } from './orbitPresets'
 import { figureGender, Smart3DModels, type FigureView } from './Smart3DModels'
 import { useSmart3DViewport } from './smart3dViewport'
-import { Smart3DSample } from './Smart3DSample'
 import { idealMotionTrack, playerMotionTrack } from './smart3dMotion'
 import { idealBoneTrackFromFrames, playerBoneTrack, type StrokeWindow } from './smart3dBones'
 import {
@@ -452,11 +450,11 @@ function CompareHead({
   fontFamily?: string
 }) {
   return (
-    <View style={[styles.compareCardHead, { backgroundColor: headerBg, borderBottomColor: accent }]}>
-      <LocalSvgAsset assetModule={icon} width={24} height={24} />
-      <Text allowFontScaling={false} numberOfLines={1} style={[styles.compareCardTitle, { fontFamily }]}>
-        {label}
-      </Text>
+      <View style={[styles.compareCardHead, { backgroundColor: headerBg, borderBottomColor: accent }]}>
+        <LocalSvgAsset assetModule={icon} width={24} height={24} />
+        <Text allowFontScaling={false} numberOfLines={1} style={[styles.compareCardTitle, { fontFamily }]}>
+          {label}
+        </Text>
     </View>
   )
 }
@@ -479,7 +477,6 @@ export function Smart3DView({
   const [uiLayer, setUiLayer] = useState<UiLayer>(initialLayer)
   const [mode, setMode] = useState<Mode>('3d')
   const [comparePinching, setComparePinching] = useState(false)
-  const [sampleOpen, setSampleOpen] = useState(false)
   // Compare has no clip of its own; the stage keeps the player orbit loaded behind it.
   const layer: Layer = uiLayer === 'compare' ? 'player' : uiLayer
   const isCompare = uiLayer === 'compare'
@@ -1270,7 +1267,7 @@ export function Smart3DView({
           (clipFrames?.length ? null : stillKeys)
         : stillLoaded
           ? stillKeys
-          : null
+        : null
   const stageW = stageSize.w || stageWidth
   const stageH = stageSize.h || fallbackStageH
   // Prefer real orbit/natural size so dots track the COVER-fitted video in a tall stage.
@@ -1409,29 +1406,6 @@ export function Smart3DView({
 
   return (
     <View style={styles.screen}>
-      <View style={styles.titleRow}>
-        <Pressable accessibilityRole="button" testID="smart3d-view-chip" style={styles.viewChip}>
-          <Ionicons name="scan-outline" size={14} color="#FFFFFF" />
-          <Text allowFontScaling={false} numberOfLines={1} style={[styles.viewChipText, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.view3d')}
-          </Text>
-        </Pressable>
-        {(Platform.OS === 'ios' || Platform.OS === 'android') && <Pressable accessibilityRole="button" testID="smart3d-open-sample"
-          onPress={() => setSampleOpen(true)} style={styles.sampleButton}>
-          <Text style={[styles.sampleButtonText, { fontFamily: theme.mediumFont }]}>
-            {t('analysis.smart3dSample', { defaultValue: 'Sample swing' })}
-          </Text>
-        </Pressable>}
-      </View>
-      {sampleOpen && (
-        <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={() => setSampleOpen(false)}>
-          <SafeAreaProvider>
-            <SafeAreaView style={styles.sampleSafe}>
-              <Smart3DSample fontFamily={theme.mediumFont} onClose={() => setSampleOpen(false)} />
-            </SafeAreaView>
-          </SafeAreaProvider>
-        </Modal>
-      )}
       <ResultSectionPill tabs={modeTabs} value={mode} onChange={setMode} trackStyle={styles.modePill} />
       {mode === 'kinetic' ? (
         <View style={styles.kineticWrap}>
@@ -1469,12 +1443,12 @@ export function Smart3DView({
                 fontFamily={theme.mediumFont}
               />
               <CompareHead
-                label={t('analysis.yourShot')}
-                accent={COMPARE_YOU}
-                headerBg="rgba(0, 72, 255, 0.25)"
-                icon={ICON_YOUR_SHOT}
-                fontFamily={theme.mediumFont}
-              />
+              label={t('analysis.yourShot')}
+              accent={COMPARE_YOU}
+              headerBg="rgba(0, 72, 255, 0.25)"
+              icon={ICON_YOUR_SHOT}
+              fontFamily={theme.mediumFont}
+            />
             </Pressable>
             {limited3d ? (
               <View style={styles.limited3dBanner} testID="smart3d-limited-3d">
@@ -1538,8 +1512,8 @@ export function Smart3DView({
                 playT={playT}
                 side={motion.side}
                 label={t('analysis.yourShot')}
-                fontFamily={theme.mediumFont}
-              />
+              fontFamily={theme.mediumFont}
+            />
             ) : null}
           </View>
 
@@ -1664,7 +1638,7 @@ export function Smart3DView({
       ) : (
       <View collapsable={false} style={styles.stage}>
         <Animated.View
-          collapsable={false}
+        collapsable={false}
           pointerEvents="none"
           style={[styles.stageClip, { transform: [
             { translateX: mediaTransform.translateX },
@@ -2030,17 +2004,8 @@ function CompareFixRow({
 }
 
 const styles = StyleSheet.create({
-  sampleSafe: { flex: 1, backgroundColor: '#030A17' },
-  sampleButton: { minHeight: 44, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: '#0048FF', marginLeft: 8 },
-  sampleButtonText: { fontSize: 14, color: '#FFFFFF' },
   // Match space under the mode pills (`modePill` marginBottom: 16).
   screen: { flex: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    marginBottom: 10,
-  },
   modePill: { marginBottom: 16 },
   layerPill: { marginBottom: 0 },
   main3d: { flex: 1, minHeight: 0, gap: 10, alignSelf: 'stretch' },
@@ -2163,18 +2128,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   kineticWrap: { flex: 1 },
-  viewChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    height: 26,
-    paddingHorizontal: 8,
-    borderRadius: 100,
-    overflow: 'hidden',
-    backgroundColor: '#0048FF',
-    boxShadow: 'inset 0px 0px 16px 0px rgba(0, 72, 255, 0.25)',
-  },
-  viewChipText: { color: '#FFFFFF', fontSize: 9 },
   compareScroll: { flex: 1, minHeight: 0 },
   compareContent: { gap: 10 },
   compareCard: {
