@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
@@ -6,6 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { LinearGradient } from 'expo-linear-gradient'
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av'
+import { getThumbnailAsync } from 'expo-video-thumbnails'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { ThemeContext } from '../../context'
 import { CARD_GLOW, UI } from '../../components/ui'
@@ -44,6 +45,37 @@ const EXACT_SEEK = { toleranceMillisBefore: 0, toleranceMillisAfter: 0 }
 function clock(ms: number) {
   const total = Math.max(0, Math.floor(ms / 1000))
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** Frame from a step clip when the media pack has a URL; else the shared contact still. */
+function StepCardThumb({
+  videoUri,
+  fallback,
+}: {
+  videoUri: string | null | undefined
+  fallback: string | null
+}) {
+  const [uri, setUri] = useState<string | null>(null)
+  useEffect(() => {
+    if (!videoUri) {
+      setUri(null)
+      return
+    }
+    let cancelled = false
+    getThumbnailAsync(videoUri, { time: 1000, quality: 0.6 })
+      .then(({ uri: next }) => {
+        if (!cancelled) setUri(next)
+      })
+      .catch(() => {
+        if (!cancelled) setUri(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [videoUri])
+  const shown = uri || fallback
+  if (!shown) return null
+  return <Image source={{ uri: shown }} style={StyleSheet.absoluteFill} resizeMode="cover" />
 }
 
 /** One drill: header, the clip, its stats and numbered steps. Opened from a card in DrillsView. */
@@ -142,7 +174,10 @@ export function DrillDetail({ drill, videoUri, thumb, shotLabel, focusLine, onOp
         </Text>
       </View>
 
-      {drill.steps.map((step, i) => (
+      {drill.steps.map((step, i) => {
+        const stepVideo = pack?.steps[i]?.videoUri ?? null
+        const showThumb = Boolean(stepVideo || clipUri)
+        return (
         <View key={i} style={styles.stepRow} testID={`drill-step-${i + 1}`}>
           <LinearGradient colors={['#0B1F57', '#041641']} style={styles.stepNum}>
             <Text allowFontScaling={false} style={[styles.stepNumText, { fontFamily: theme.regularFont }]}>
@@ -155,9 +190,9 @@ export function DrillDetail({ drill, videoUri, thumb, shotLabel, focusLine, onOp
             onPress={() => onOpenStep(i)}
             style={[styles.stepCard, CARD_GLOW]}
           >
-            {clipUri ? (
+            {showThumb ? (
               <View style={styles.stepThumb}>
-                {thumb ? <Image source={{ uri: thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
+                <StepCardThumb videoUri={stepVideo} fallback={thumb} />
                 <Ionicons name="play" size={26} color={UI.text} />
               </View>
             ) : null}
@@ -171,7 +206,8 @@ export function DrillDetail({ drill, videoUri, thumb, shotLabel, focusLine, onOp
             </View>
           </Pressable>
         </View>
-      ))}
+        )
+      })}
     </ScrollView>
   )
 }

@@ -1,6 +1,7 @@
-import { useContext } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { getThumbnailAsync } from 'expo-video-thumbnails'
 import { ThemeContext } from '../../context'
 import { PrimaryFill, UI } from '../../components/ui'
 import { LocalSvgAsset, prefetchSvgAssets } from '../../components/LocalSvgAsset'
@@ -12,7 +13,10 @@ const STEPS_SVG = require('../../../assets/drillspage/steps.svg')
 const DURATION_SVG = require('../../../assets/drillspage/duration.svg')
 const PARTNER_SVG = require('../../../assets/drillspage/partner.svg')
 const FOCUS_SVG = require('../../../assets/drillspage/yourfocus.svg')
-const STEP_THUMB = require('../../../assets/drillspage/overheadpositining.png')
+/** Fallback only when a step has no clip yet. */
+const STEP_THUMB_FALLBACK = require('../../../assets/drillspage/overheadpositining.png')
+/** Grab a frame ~1s in so we skip black/fade-in opens. */
+const STEP_THUMB_TIME_MS = 1000
 
 prefetchSvgAssets([RACKET_SVG, STEPS_SVG, DURATION_SVG, PARTNER_SVG, FOCUS_SVG])
 
@@ -38,6 +42,38 @@ type Props = {
   mediaPack?: DrillMediaPack | null
   shotLabel?: string
   subtitle?: string
+}
+
+/** Still from that step’s video (or the static fallback when the clip is missing). */
+function StepVideoThumb({ videoUri }: { videoUri: string | null }) {
+  const [uri, setUri] = useState<string | null>(null)
+  useEffect(() => {
+    if (!videoUri) {
+      setUri(null)
+      return
+    }
+    let cancelled = false
+    setUri(null)
+    getThumbnailAsync(videoUri, { time: STEP_THUMB_TIME_MS, quality: 0.65 })
+      .then(({ uri: next }) => {
+        if (!cancelled) setUri(next)
+      })
+      .catch(() => {
+        if (!cancelled) setUri(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [videoUri])
+  return (
+    <View style={styles.stepThumb}>
+      <Image
+        source={uri ? { uri } : STEP_THUMB_FALLBACK}
+        style={styles.stepThumbImage}
+        resizeMode="cover"
+      />
+    </View>
+  )
 }
 
 /**
@@ -179,9 +215,7 @@ export function DrillOverviewPage({
                   {step.title}
                 </Text>
               </View>
-              <View style={styles.stepThumb}>
-                <Image source={STEP_THUMB} style={styles.stepThumbImage} resizeMode="cover" />
-              </View>
+              <StepVideoThumb videoUri={step.videoUri} />
             </Pressable>
           ))}
         </View>
