@@ -8,7 +8,6 @@ import { ThemeContext } from '../../context'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
 import { GlowButton } from '../../components/ui'
 import { useContactJoints, type ContactJoint } from '../../lib/jointsApi'
-import { useHologram, type HologramPartId } from '../../lib/hologramJob'
 import { useSetShellHeaderOverride } from '../../lib/shellHeaderOverride'
 import { landmarkVisOk, poseAngle } from '../../lib/poseJointAngles'
 import { nearestPoseByFrame, type LandmarkPoint, type PoseFrameRow } from '../../lib/techniquePose'
@@ -39,10 +38,8 @@ type Metric = {
   value: string
   target: string | null
   diff: string | null
-  /** Stock body.webp crop when no hologram part close-up exists. */
+  /** Stock body.webp joint crop (Figma metric chips). */
   art?: ArtSpot
-  /** Nano Banana part cell (same source Smart 3D uses) — preferred over `art`. */
-  artUri?: string | null
 }
 
 const HIGH = '#E5482B'
@@ -114,55 +111,43 @@ const PROBLEM_BODY_KEY: Partial<Record<ViewJoint, string>> = {
 }
 
 const BODY_ART = require('../../../assets/smart3d/body.webp')
-/** Body-rail racket glyph — only when the hologram racket part cell is not ready yet. */
-const RACKET_ART = require('../../../assets/aicoach/analysis/body-rail/racket-high.svg')
+/** Same holographic racket/arm still Joint Detail uses — body.webp has no racket. */
+const RACKET_PHOTO = require('../../../assets/smart3d/joint-placeholder.jpg')
 const BODY_ART_AR = 844 / 1024
-const ART_SPOT: Record<'elbow' | 'shoulder' | 'torso' | 'wrist' | 'knee', { x: number; y: number }> = {
+const RACKET_PHOTO_AR = 365 / 370
+const ART_SPOT: Record<'elbow' | 'shoulder' | 'torso' | 'wrist' | 'knee' | 'racket', { x: number; y: number }> = {
   elbow: { x: 0.392, y: 0.386 },
   wrist: { x: 0.346, y: 0.498 },
   knee: { x: 0.402, y: 0.685 },
   shoulder: { x: 0.436, y: 0.279 },
   torso: { x: 0.5, y: 0.42 },
+  // Grip + throat of the racket in joint-placeholder.jpg
+  racket: { x: 0.72, y: 0.78 },
 }
-type ArtSpot = keyof typeof ART_SPOT | 'racket'
+type ArtSpot = keyof typeof ART_SPOT
 
 function JointArt({
   spot,
-  uri,
   width = 60,
 }: {
   spot?: ArtSpot | null
-  /** Hologram part close-up URL (elbow / wrist / racket / … from the 3×3 board). */
-  uri?: string | null
   width?: number
 }) {
-  // Fixed square slot — same footprint as the body.webp joint crops (no stretch).
+  // Fixed square slot — body.webp joint crops; racket uses the holographic still.
   const box = { width, height: width + 12 }
-  if (uri) {
-    return (
-      <View style={[styles.jointArt, box]}>
-        <Image source={{ uri }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
-      </View>
-    )
-  }
-  if (spot === 'racket') {
-    const icon = Math.round(width * 0.72)
-    return (
-      <View style={[styles.jointArt, styles.jointArtIcon, box]}>
-        <LocalSvgAsset assetModule={RACKET_ART} width={icon} height={icon} />
-      </View>
-    )
-  }
   if (!spot) {
     return <View style={[styles.jointArt, box]} />
   }
-  const w = width * 6.5
-  const h = w * BODY_ART_AR
+  const source = spot === 'racket' ? RACKET_PHOTO : BODY_ART
+  const ar = spot === 'racket' ? RACKET_PHOTO_AR : BODY_ART_AR
+  const zoom = spot === 'racket' ? 3.2 : 6.5
+  const w = width * zoom
+  const h = w * ar
   const p = ART_SPOT[spot]
   return (
     <View style={[styles.jointArt, box]}>
       <Image
-        source={BODY_ART}
+        source={source}
         style={{ position: 'absolute', width: w, height: h, left: width / 2 - p.x * w, top: width / 2 - p.y * h }}
       />
     </View>
@@ -224,22 +209,6 @@ function artFor(joint: ViewJoint): ArtSpot {
   return 'elbow'
 }
 
-function partIdFor(joint: ViewJoint): HologramPartId | null {
-  if (
-    joint === 'head' ||
-    joint === 'shoulder' ||
-    joint === 'elbow' ||
-    joint === 'wrist' ||
-    joint === 'torso' ||
-    joint === 'knee' ||
-    joint === 'feet' ||
-    joint === 'racket'
-  ) {
-    return joint
-  }
-  return null
-}
-
 /**
  * Your Shot VS Ideal Form (Figma 6263:1203).
  * Opened from a red/orange joint on View Angles.
@@ -259,7 +228,6 @@ export function ShotVsIdealView({
   const { theme } = useContext(ThemeContext)
   const insets = useSafeAreaInsets()
   const contact = useContactJoints(analysisId)
-  const hologram = useHologram(analysisId)
   const [joint, setJoint] = useState<ViewJoint>(initialJoint)
   /** True once the user taps Prev/Next — until then keep the host's `initialJoint`. */
   const userPicked = useRef(false)
@@ -363,20 +331,14 @@ export function ShotVsIdealView({
   )
 
   const metrics: Metric[] = useMemo(() => {
+    // Figma metric chips use the stock body.webp joint crops — not hologram part cells.
     const art = artFor(joint)
-    const partId = partIdFor(joint)
-    // Same Nano Banana part cells Smart 3D / joint detail use (includes `racket`).
-    const artUri =
-      (partId && hologram.parts?.[partId]) ||
-      (partId && hologram.proParts?.[partId]) ||
-      null
     const angle: Metric = {
       label: t(`analysis.viewAnglesPage.reading.${joint}`),
       value: you != null ? `${Math.round(you)}°` : '—',
       target: rangeLabel,
       diff: diff != null ? `${diff > 0 ? '+' : ''}${Math.round(diff)}°` : null,
       art,
-      artUri,
     }
     const dDiff = distanceCm != null ? distanceCm - DISTANCE_TARGET_CM : null
     const distance: Metric = {
@@ -385,11 +347,10 @@ export function ShotVsIdealView({
       target: t('analysis.mistakeDistanceTarget'),
       diff: dDiff != null ? `${dDiff > 0 ? '+' : ''}${dDiff.toFixed(1)} cm` : null,
       art,
-      artUri,
     }
     // Figma always shows Angle + Distance side by side.
     return [angle, distance]
-  }, [t, joint, you, rangeLabel, diff, distanceCm, hologram.parts, hologram.proParts])
+  }, [t, joint, you, rangeLabel, diff, distanceCm])
 
   const idx = Math.max(0, issueJoints.indexOf(joint))
   const goPrev = () => {
@@ -553,7 +514,7 @@ export function ShotVsIdealView({
                     </Text>
                   ) : null}
                 </View>
-                {m.artUri || m.art ? <JointArt spot={m.art} uri={m.artUri} width={60} /> : null}
+                {m.art ? <JointArt spot={m.art} width={60} /> : null}
               </View>
             ))}
           </View>
@@ -739,10 +700,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#001950',
     backgroundColor: '#030A17',
-  },
-  jointArtIcon: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   navJoints: { flexDirection: 'row', gap: 5 },
   navJointBtn: {

@@ -42,6 +42,7 @@ import { Smart3DJointInspector, type Inspection, type JointStatus } from './Smar
 import { makeNativeJointProbe } from './smart3dJointVisibility'
 import { FIT, MAX_ZOOM, MIN_ZOOM, clampPitch, orbitCamera, type Smart3DCrop } from './smart3dCameraMath'
 import {
+  idealRigModuleId,
   leftRigUsesRightFallback,
   rigHandFromSide,
   rigModuleIdForHand,
@@ -689,7 +690,7 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
 }
 
 type Props = {
-  /** `side`: Ideal Form left, player right. `stack`: both on one spot. */
+  /** `side`: Your Shot left, Ideal Form right. `stack`: both on one spot. */
   arrangement: 'side' | 'stack'
   gender: FigureGender
   playerTrack: MotionTrack | null
@@ -772,20 +773,24 @@ export function Smart3DModels({
   const [inspection, setInspection] = useState<Inspection>(null)
   const [jointStatus, setJointStatus] = useState<JointStatus>('visible')
   const [moveMode, setMoveMode] = useState(false)
+  /** Off by default so Compare can scroll; toggle on to drag-orbit the figures. */
+  const [orbitEnabled, setOrbitEnabled] = useState(false)
   const [zoom, setZoom] = useState(cameraWindow.current.crop.zoom)
   const scrubW = useRef(1)
   const onPlayTimeRef = useRef(onPlayTime)
   onPlayTimeRef.current = onPlayTime
   const side = arrangement === 'side'
-  // Profile dominant hand → LEFT/RIGHT racketSide → which skinned GLB to load.
+  // Your Shot: Azure Champion left/right. Ideal Form: unchanged v13.
   const rigHand: RigHand = rigHandFromSide(racketSide)
-  const rigModuleId = useMemo(() => rigModuleIdForHand(rigHand), [rigHand])
-  const sharedGltf = useRiggedGltf(rigModuleId)
+  const playerRigModuleId = useMemo(() => rigModuleIdForHand(rigHand), [rigHand])
+  const idealModuleId = useMemo(() => idealRigModuleId(), [])
+  const playerGltf = useRiggedGltf(playerRigModuleId)
+  const idealGltf = useRiggedGltf(idealModuleId)
   useEffect(() => {
     if (!__DEV__) return
     console.log(
-      `[smart3d] rig hand=${rigHand} racketSide=${racketSide}` +
-        (leftRigUsesRightFallback() ? ' (L/R GLB slots share one file until dedicated assets land)' : '')
+      `[smart3d] yourShot hand=${rigHand} racketSide=${racketSide}` +
+        (leftRigUsesRightFallback() ? ' (L/R GLB slots share one file)' : ' (dedicated L/R Champion GLBs)')
     )
   }, [rigHand, racketSide])
 
@@ -805,7 +810,11 @@ export function Smart3DModels({
 
   useEffect(() => {
     setReady(0)
-  }, [gender, sharedGltf])
+  }, [gender, playerGltf, idealGltf])
+
+  useEffect(() => {
+    if (!orbitEnabled) onPinchActiveChange?.(false)
+  }, [orbitEnabled, onPinchActiveChange])
 
   useEffect(() => {
     onPlayTimeRef.current?.(clock.current.t, clock.current.playing)
@@ -813,7 +822,8 @@ export function Smart3DModels({
   }, [])
 
   const viewport = useSmart3DViewport({
-    claimOnStart: true,
+    claimOnStart: orbitEnabled,
+    orbitEnabled,
     initialCrop: cameraWindow.current.crop,
     moveMode,
     onInteractionActiveChange: onPinchActiveChange,
@@ -876,7 +886,8 @@ export function Smart3DModels({
 
   const loading = ready < 2
   const span = side ? SIDE_X * 2 + FIGURE_W : FIGURE_W
-  const playerX = side ? SIDE_X : 0
+  const playerX = side ? -SIDE_X : 0
+  const idealX = side ? SIDE_X : 0
 
   /** Ideal samples contact-warped time so both figures hit on the same Play beat. */
   const idealMapTime = useMemo(() => {
@@ -941,31 +952,10 @@ export function Smart3DModels({
             ) : (
               <Floor x={0} />
             )}
-            {sharedGltf ? (
+            {idealGltf && playerGltf ? (
               <Suspense fallback={null}>
                 <Figure
-                  gltf={sharedGltf}
-                  inspectBone={inspection?.role === 'ideal' ? inspection.bone : undefined}
-                  onJointStatus={setJointStatus}
-                  x={side ? -SIDE_X : 0}
-                  ghost={false}
-                  silver
-                  track={idealTrack}
-                  boneTrack={idealBoneTrack}
-                  clock={clock}
-                  view={view}
-                  mapTime={idealMapTime}
-                  poseFrames={idealPoseFrames}
-                  impactFrame={idealImpactFrame}
-                  fps={idealFps}
-                  racketSide={racketSide}
-                  strokeOverride={idealStrokeOverride}
-                  showDebugStick={showDebugStick}
-                  showRacket={showRacket}
-                  onReady={() => setReady((n) => n + 1)}
-                />
-                <Figure
-                  gltf={sharedGltf}
+                  gltf={playerGltf}
                   inspectBone={inspection?.role === 'player' ? inspection.bone : undefined}
                   onJointStatus={setJointStatus}
                   x={playerX}
@@ -983,6 +973,27 @@ export function Smart3DModels({
                   showRacket={showRacket}
                   onReady={() => setReady((n) => n + 1)}
                 />
+                <Figure
+                  gltf={idealGltf}
+                  inspectBone={inspection?.role === 'ideal' ? inspection.bone : undefined}
+                  onJointStatus={setJointStatus}
+                  x={idealX}
+                  ghost={false}
+                  silver
+                  track={idealTrack}
+                  boneTrack={idealBoneTrack}
+                  clock={clock}
+                  view={view}
+                  mapTime={idealMapTime}
+                  poseFrames={idealPoseFrames}
+                  impactFrame={idealImpactFrame}
+                  fps={idealFps}
+                  racketSide={racketSide}
+                  strokeOverride={idealStrokeOverride}
+                  showDebugStick={showDebugStick}
+                  showRacket={showRacket}
+                  onReady={() => setReady((n) => n + 1)}
+                />
               </Suspense>
             ) : null}
           </Canvas>
@@ -991,7 +1002,9 @@ export function Smart3DModels({
           collapsable={false}
           style={StyleSheet.absoluteFillObject}
           onLayout={viewport.onLayout}
-          {...viewport.panHandlers}
+          // Off → touches pass through to the Compare ScrollView (no accidental orbit).
+          pointerEvents={orbitEnabled ? 'auto' : 'none'}
+          {...(orbitEnabled ? viewport.panHandlers : {})}
         />
         {loading ? (
           <View pointerEvents="none" style={styles.center}>
@@ -1002,8 +1015,32 @@ export function Smart3DModels({
       </View>
       {hideControls ? null : (
         <>
-          <Smart3DJointInspector value={inspection} status={jointStatus}
-            onChange={(choice)=>{ setJointStatus('visible'); setInspection(choice) }} />
+          <View style={styles.toolRow}>
+            <View style={styles.inspectSlot}>
+              <Smart3DJointInspector
+                value={inspection}
+                status={jointStatus}
+                onChange={(choice) => {
+                  setJointStatus('visible')
+                  setInspection(choice)
+                }}
+              />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                orbitEnabled
+                  ? t('analysis.smart3dOrbitToggleOn', { defaultValue: 'Orbit on — tap to scroll' })
+                  : t('analysis.smart3dOrbitToggle', { defaultValue: 'Orbit model' })
+              }
+              accessibilityState={{ selected: orbitEnabled }}
+              testID={testID ? `${testID}-orbit` : 'smart3d-orbit-toggle'}
+              onPress={() => setOrbitEnabled((on) => !on)}
+              style={[styles.ctrl, orbitEnabled && styles.activeControl]}
+            >
+              <MaterialCommunityIcons name="rotate-3d-variant" size={22} color={UI.text} />
+            </Pressable>
+          </View>
           <View style={styles.cameraControls}>
             <Pressable
               accessibilityRole="button"
@@ -1135,6 +1172,14 @@ const styles = StyleSheet.create({
     borderColor: '#FFFFFF',
   },
   scrubLabel: { color: '#7AECFF', fontSize: 11, alignSelf: 'flex-end' },
+  toolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 8,
+  },
+  inspectSlot: { flexShrink: 1, maxWidth: '78%' },
   cameraControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6 },
   activeControl: { backgroundColor: '#0048FF', borderColor: '#7AECFF' },
   zoomValue: { color: UI.text, fontSize: 12, minWidth: 36, textAlign: 'center' },

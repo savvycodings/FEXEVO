@@ -776,6 +776,8 @@ export const en = {
     smart3dOrbitBuilding: "Building the orbit…",
     smart3dViewBuilding: "Preparing your 3D view. It appears when the video is saved.",
     smart3dOrbitHint: "Slide right to turn forward, left to turn back",
+    smart3dOrbitToggle: "Orbit model",
+    smart3dOrbitToggleOn: "Orbit on — tap to scroll",
     smart3dOrbitFailed: "Could not build the orbit video.",
     smart3dProMissing: "No Ideal Form reference for this shot yet.",
     smart3dLimited3d:

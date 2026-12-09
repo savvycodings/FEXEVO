@@ -26,7 +26,13 @@ import { ThemeContext } from '../../context'
 import { ResultSectionPill } from '../../components/ResultSectionPill'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
 import { GlowButton, SELECTED_GLOW, UI } from '../../components/ui'
-import { useHologram, type HologramKeypoints, type HologramOrbitFrame } from '../../lib/hologramJob'
+import {
+  resolvePartImage,
+  useHologram,
+  type HologramKeypoints,
+  type HologramOrbitFrame,
+} from '../../lib/hologramJob'
+import { hologramPartView } from '../../lib/hologramPartFocus'
 import { cacheOrbitVideo } from '../../lib/orbitCache'
 import {
   finishOrbitFrameSet,
@@ -156,6 +162,7 @@ const FIX_TITLE: Partial<Record<BodyPart, string>> = {
 
 /** Body parts that open a joint close-up, and the joint they measure. */
 const DETAIL_JOINT: Partial<Record<BodyPart, DetailJoint>> = {
+  head: 'head',
   shoulder: 'shoulder',
   elbow: 'elbow',
   wrist: 'wrist',
@@ -435,7 +442,7 @@ function OverlayProOrbit({
 }
 
 
-/** Compare card header half — Ideal Form left, Your Shot right (Figma 6196:105249). */
+/** Compare card header half — Your Shot left, Ideal Form right. */
 function CompareHead({
   label,
   accent,
@@ -1334,9 +1341,9 @@ export function Smart3DView({
   }
 
   if (detail) {
-    // Feet / racket are client-only — no /joints payload. Elbow/knee/etc. use the API when present.
+    // Head / feet / racket are client-only — no /joints payload. Elbow/knee/etc. use the API when present.
     const served =
-      detail === 'feet' || detail === 'racket'
+      detail === 'head' || detail === 'feet' || detail === 'racket'
         ? null
         : (contactJoints?.joints[detail as ContactJoint] ?? null)
     // Fill a missing player angle from pose, but keep any pro/ideal the server already returned.
@@ -1362,15 +1369,31 @@ export function Smart3DView({
       }
     }
     const partKey = selected ?? detail
+    const side = contactJoints?.side ?? strikingSide
+    // Shoulder/torso board cells frame arm/legs — focus the full hologram like head does.
+    const playerView = hologramPartView(hologram.keypoints, partKey, side)
+    const proView = hologramPartView(hologram.proKeypoints, partKey, side)
     return (
       <JointDetailView
         joint={detail}
         reading={reading}
         shotLabel={contactJoints?.shotLabel ?? null}
         hologramImage={hologram.image}
-        partImage={hologram.parts?.[partKey] ?? hologram.image}
+        partImage={
+          playerView
+            ? hologram.image
+            : resolvePartImage(hologram.parts, partKey, hologram.partsVersion, hologram.image)
+        }
+        partFocus={playerView?.focus ?? null}
+        partFocusZoom={playerView?.zoom ?? 2.5}
         proHologramImage={hologram.proImage}
-        proPartImage={hologram.proParts?.[partKey] ?? hologram.proImage}
+        proPartImage={
+          proView
+            ? hologram.proImage
+            : resolvePartImage(hologram.proParts, partKey, hologram.partsVersion, hologram.proImage)
+        }
+        proPartFocus={proView?.focus ?? null}
+        proPartFocusZoom={proView?.zoom ?? 2.5}
         viewId={viewId}
         initialLayer={layer}
         playerOrbit={{
@@ -1436,19 +1459,19 @@ export function Smart3DView({
               delayLongPress={600}
             >
               <CompareHead
+                label={t('analysis.yourShot')}
+                accent={COMPARE_YOU}
+                headerBg="rgba(0, 72, 255, 0.25)"
+                icon={ICON_YOUR_SHOT}
+                fontFamily={theme.mediumFont}
+              />
+              <CompareHead
                 label={t('analysis.idealForm')}
                 accent={COMPARE_IDEAL}
                 headerBg="rgba(255, 255, 255, 0.1)"
                 icon={ICON_IDEAL}
                 fontFamily={theme.mediumFont}
               />
-              <CompareHead
-              label={t('analysis.yourShot')}
-              accent={COMPARE_YOU}
-              headerBg="rgba(0, 72, 255, 0.25)"
-              icon={ICON_YOUR_SHOT}
-              fontFamily={theme.mediumFont}
-            />
             </Pressable>
             {limited3d ? (
               <View style={styles.limited3dBanner} testID="smart3d-limited-3d">
@@ -1619,15 +1642,15 @@ export function Smart3DView({
         >
           <View style={styles.overlayLegend} pointerEvents="none">
             <View style={styles.legendRow}>
-              <View style={[styles.legendDot, { backgroundColor: '#D9DEE8' }]} />
-              <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
-                {t('analysis.idealForm')}
-              </Text>
-            </View>
-            <View style={styles.legendRow}>
               <View style={[styles.legendDot, { backgroundColor: '#3D7BFF' }]} />
               <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
                 {t('analysis.yourShot')}
+              </Text>
+            </View>
+            <View style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: '#D9DEE8' }]} />
+              <Text allowFontScaling={false} style={[styles.legendText, { fontFamily: theme.mediumFont }]}>
+                {t('analysis.idealForm')}
               </Text>
             </View>
           </View>

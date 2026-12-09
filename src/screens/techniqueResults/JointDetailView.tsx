@@ -39,10 +39,19 @@ type Props = {
    * Falls back to the placeholder when the grid cell is not ready yet.
    */
   partImage?: string | null
+  /**
+   * When set (shoulder / torso), zooms the full hologram onto this joint so the
+   * board-cell arm/leg crops are not used.
+   */
+  partFocus?: { x: number; y: number } | null
+  /** Scale applied with `partFocus` (≈2.2–2.9 — not a soft 4× blow-up). */
+  partFocusZoom?: number
   /** Ideal Form hologram, shown beside the player's on the Ideal Form tab. */
   proHologramImage?: string | null
   /** Ideal Form close-up for this body part when the Ideal Form board was sliced. */
   proPartImage?: string | null
+  proPartFocus?: { x: number; y: number } | null
+  proPartFocusZoom?: number
   /** Orbit clips, so View 1 / 2 / 3 seek the turn instead of doing nothing. */
   playerOrbit?: OrbitClip | null
   proOrbit?: OrbitClip | null
@@ -72,7 +81,7 @@ const VIEW_ICONS: Record<ViewPreset, keyof typeof MaterialCommunityIcons.glyphMa
   front: 'account-outline',
   side: 'head-outline',
 }
-const MAX_ZOOM = 3
+const MAX_ZOOM = 4
 const MESSAGE = {
   good: { colors: ['#06291E', '#0B3A2A'], border: '#1E9E6A', icon: 'checkmark', iconColor: '#34C759' },
   bad: { colors: ['#2A0B10', '#4A1408'], border: '#7A2A1A', icon: 'warning', iconColor: '#E5482B' },
@@ -154,22 +163,27 @@ function ControlButton({
 
 /**
  * Joint close-up. Player shows the holographic part cell (or the placeholder until it exists).
- * Overlay adds zoom, move and view controls.
+ * Optional `focus` zooms the full-body still onto shoulder/torso (board cells frame arm/legs).
  */
 function JointStage({
   tag,
   controls,
   imageUri,
+  focus = null,
+  focusZoom = 2.5,
   onFullscreen,
 }: {
   tag: string | null
   controls: boolean
   imageUri?: string | null
+  focus?: { x: number; y: number } | null
+  focusZoom?: number
   onFullscreen: () => void
 }) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
-  const [zoom, setZoom] = useState(1)
+  const [layout, setLayout] = useState({ w: 0, h: 0 })
+  const [zoom, setZoom] = useState(focus ? focusZoom : 1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [moving, setMoving] = useState(false)
   const start = useRef({ x: 0, y: 0 })
@@ -190,24 +204,40 @@ function JointStage({
 
   useEffect(() => {
     if (controls) return
-    setZoom(1)
+    setZoom(focus ? focusZoom : 1)
     setOffset({ x: 0, y: 0 })
     setMoving(false)
-  }, [controls])
+  }, [controls, focus?.x, focus?.y, focusZoom])
+
+  const focusTx = focus && layout.w > 0 ? (0.5 - focus.x) * layout.w : 0
+  const focusTy = focus && layout.h > 0 ? (0.5 - focus.y) * layout.h : 0
 
   return (
-    // Part cells are 1×1 hologram crops — match that so the photo fills the tile (no letterbox).
-    <View testID="joint-stage" style={[styles.stage, styles.stageSquare, controls && styles.stageTall]}>
-      <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
+    <View
+      testID="joint-stage"
+      style={[styles.stage, styles.stageSquare, controls && styles.stageTall]}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout
+        if (width !== layout.w || height !== layout.h) setLayout({ w: width, h: height })
+      }}
+    >
+      <View style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]} {...pan.panHandlers}>
         <Image
           source={imageUri ? { uri: imageUri } : PLACEHOLDER}
           resizeMode="cover"
           style={[
             styles.fill,
-            { transform: [{ translateX: offset.x }, { translateY: offset.y }, { scale: zoom }] },
+            {
+              transform: [
+                { translateX: focusTx },
+                { translateY: focusTy },
+                { scale: zoom },
+                { translateX: offset.x },
+                { translateY: offset.y },
+              ],
+            },
           ]}
         />
-        {/* Part crops are Nano Banana cells — never map full-body MediaPipe onto them. */}
       </View>
       {tag && !controls ? (
         <View pointerEvents="none" style={styles.tag}>
@@ -223,7 +253,7 @@ function JointStage({
               icon="refresh"
               label={t('analysis.smart3dControls.reset')}
               onPress={() => {
-                setZoom(1)
+                setZoom(focus ? focusZoom : 1)
                 setOffset({ x: 0, y: 0 })
               }}
             />
@@ -235,7 +265,7 @@ function JointStage({
             <ControlButton
               icon="remove-circle-outline"
               label={t('analysis.smart3dControls.zoomOut')}
-              onPress={() => setZoom((z) => Math.max(1, z - 0.25))}
+              onPress={() => setZoom((z) => Math.max(focus ? focusZoom : 1, z - 0.25))}
             />
             <ControlButton
               icon="move"
@@ -395,8 +425,12 @@ export function JointDetailView({
   shotLabel,
   hologramImage,
   partImage = null,
+  partFocus = null,
+  partFocusZoom = 2.5,
   proHologramImage = null,
   proPartImage = null,
+  proPartFocus = null,
+  proPartFocusZoom = 2.5,
   playerOrbit = null,
   proOrbit = null,
   viewId = null,
@@ -459,28 +493,6 @@ export function JointDetailView({
       contentContainerStyle={[styles.content, { paddingBottom: 96 + insets.bottom }]}
       showsVerticalScrollIndicator={false}
     >
-      <View style={styles.titleRow}>
-        <Pressable
-          testID="joint-back"
-          accessibilityRole="button"
-          accessibilityLabel={t('analysis.back')}
-          hitSlop={12}
-          onPress={onClose}
-          style={styles.back}
-        >
-          <Ionicons name="chevron-back" size={28} color="#86A7D2" />
-        </Pressable>
-        <View style={styles.titleCopy}>
-          <Text allowFontScaling={false} style={[styles.screenTitle, { fontFamily: theme.boldFont ?? theme.semiBoldFont }]}>
-            {t('analysis.smart3dTitle')}
-          </Text>
-          <Text allowFontScaling={false} style={[styles.screenSubtitle, { fontFamily: theme.regularFont }]}>
-            {t('analysis.smart3dSubtitle')}
-          </Text>
-        </View>
-        <View style={styles.back} />
-      </View>
-
       <ResultSectionPill tabs={tabs} value={layer} onChange={setLayer} />
 
       <View style={styles.header}>
@@ -554,6 +566,8 @@ export function JointDetailView({
               tag={you}
               controls={false}
               imageUri={partImage ?? hologramImage}
+              focus={layer === 'player' ? partFocus : proPartFocus}
+              focusZoom={layer === 'player' ? partFocusZoom : proPartFocusZoom}
               onFullscreen={() => setFullscreen(true)}
             />
           )}
@@ -653,14 +667,15 @@ export function JointDetailView({
                 onFullscreen={() => setFullscreen(false)}
               />
             ) : (
-              <Image
-                source={
-                  (layer === 'player' ? partImage ?? hologramImage : proPartImage ?? proHologramImage)
-                    ? { uri: (layer === 'player' ? partImage ?? hologramImage : proPartImage ?? proHologramImage)! }
-                    : PLACEHOLDER
+              <JointStage
+                tag={null}
+                controls
+                imageUri={
+                  layer === 'player' ? partImage ?? hologramImage : proPartImage ?? proHologramImage
                 }
-                resizeMode="cover"
-                style={styles.fullscreenImage}
+                focus={layer === 'player' ? partFocus : proPartFocus}
+                focusZoom={layer === 'player' ? partFocusZoom : proPartFocusZoom}
+                onFullscreen={() => setFullscreen(false)}
               />
             )}
           </View>
@@ -677,11 +692,6 @@ const styles = StyleSheet.create({
   fill: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
   screen: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 8, gap: 12 },
-  titleRow: { flexDirection: 'row', alignItems: 'center' },
-  back: { width: 32 },
-  titleCopy: { flex: 1, alignItems: 'center' },
-  screenTitle: { color: UI.text, fontSize: 24, textAlign: 'center' },
-  screenSubtitle: { color: UI.accent, fontSize: 14, textAlign: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   badge: {
     width: 60,

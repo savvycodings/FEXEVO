@@ -32,6 +32,11 @@ type Options = {
   onZoomChange: (crop: Smart3DCrop) => void
   onPinchActiveChange?: (active: boolean) => void
   claimOnStart?: boolean
+  /**
+   * When false, never steal the gesture — page ScrollViews can scroll over the stage.
+   * Toggle on for drag-orbit / pinch-zoom.
+   */
+  orbitEnabled?: boolean
 }
 
 /** Attach the handlers to an empty, untransformed surface so locationX/Y stay in viewport space. */
@@ -141,12 +146,14 @@ export function useSmart3DViewport(options: Options) {
     }
 
     const hasTwo = (event: GestureResponderEvent) => event.nativeEvent.touches.length >= 2
+    const orbitOn = () => handlers.current.orbitEnabled !== false
     const wantsMove = (event: GestureResponderEvent, g: PanResponderGestureState) =>
-      hasTwo(event) || Math.max(Math.abs(g.dx), Math.abs(g.dy)) > 6
+      orbitOn() && (hasTwo(event) || Math.max(Math.abs(g.dx), Math.abs(g.dy)) > 6)
 
     return PanResponder.create({
-      onStartShouldSetPanResponderCapture: hasTwo,
-      onStartShouldSetPanResponder: (event) => Boolean(handlers.current.claimOnStart) || hasTwo(event),
+      onStartShouldSetPanResponderCapture: (event) => orbitOn() && hasTwo(event),
+      onStartShouldSetPanResponder: (event) =>
+        orbitOn() && (Boolean(handlers.current.claimOnStart) || hasTwo(event)),
       onMoveShouldSetPanResponderCapture: wantsMove,
       onMoveShouldSetPanResponder: wantsMove,
       onPanResponderGrant: (event) => {
@@ -159,7 +166,8 @@ export function useSmart3DViewport(options: Options) {
       onPanResponderEnd: update,
       onPanResponderRelease: finish,
       onPanResponderTerminate: finish,
-      onPanResponderTerminationRequest: () => false,
+      // Let ScrollView reclaim the gesture when orbit is off mid-drag.
+      onPanResponderTerminationRequest: () => !orbitOn(),
     })
   }, [changeCrop, finish, setPinching])
 

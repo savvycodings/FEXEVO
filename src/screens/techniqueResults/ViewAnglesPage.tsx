@@ -1,5 +1,5 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
+import { useContext, useEffect, useMemo, useState } from 'react'
+import { Image, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -314,74 +314,13 @@ export function ViewAnglesPage({
   const badge = 24
   const seconds = (frame: number) => `${(frame / frameRate).toFixed(1)}s`
 
-  // Cover the video frame ourselves: size the clip so its short side fills it, then centre on the
-  // player at contact. (expo-av's cover mode doesn't fill on web.)
-  // Until the clip's size is known the panel draws itself 16:9 wide, so assume the same here.
-  // Assuming a tall clip left the panel filling only the top of the box.
-  const aspect = clipSize ? clipSize.h / clipSize.w : 9 / 16
-  const coverSide = Math.max(videoW, videoH)
-  const panelW = aspect >= 1 ? coverSide : coverSide / aspect
-  const panelH = panelW * aspect
   const activePhaseAt = phases.find((p) => p.id === phase)?.at ?? impactAt
   const activePose = useMemo(
     () => (activePhaseAt != null ? nearestPoseByFrame(poseFrames, activePhaseAt) : contactPose),
     [poseFrames, activePhaseAt, contactPose]
   )
-  const focus = useMemo(() => jointFocusPoint(activePose, joint, side), [activePose, joint, side])
-  const zoomTarget = mode === 'angles' ? 1.45 : 1
-  const clampRange = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
-  const targetTx =
-    videoW > 0
-      ? clampRange(
-          videoW / 2 - panelW / 2 - (focus.x * panelW - panelW / 2) * zoomTarget,
-          videoW - (panelW / 2) * (1 + zoomTarget),
-          (panelW / 2) * (zoomTarget - 1)
-        )
-      : 0
-  const targetTy =
-    videoH > 0
-      ? clampRange(
-          videoH / 2 - panelH / 2 - (focus.y * panelH - panelH / 2) * zoomTarget,
-          videoH - (panelH / 2) * (1 + zoomTarget),
-          (panelH / 2) * (zoomTarget - 1)
-        )
-      : 0
-
-  const animTx = useRef(new Animated.Value(targetTx)).current
-  const animTy = useRef(new Animated.Value(targetTy)).current
-  const animScale = useRef(new Animated.Value(zoomTarget)).current
-  const hasFramedRef = useRef(false)
-
-  useEffect(() => {
-    if (videoW <= 0 || videoH <= 0) return
-    if (!hasFramedRef.current) {
-      hasFramedRef.current = true
-      animTx.setValue(targetTx)
-      animTy.setValue(targetTy)
-      animScale.setValue(zoomTarget)
-      return
-    }
-    Animated.parallel([
-      Animated.timing(animTx, {
-        toValue: targetTx,
-        duration: 240,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(animTy, {
-        toValue: targetTy,
-        duration: 240,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(animScale, {
-        toValue: zoomTarget,
-        duration: 240,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start()
-  }, [targetTx, targetTy, zoomTarget, videoW, videoH, animTx, animTy, animScale])
+  // Zoom onto the red ring inside the stage box (frameHeight locks that box so Y stays true-centre).
+  const jointFocusScale = mode === 'angles' ? 1.75 : 1.55
 
   const pickPhase = (p: Phase) => {
     setPhase(p.id)
@@ -427,7 +366,8 @@ export function ViewAnglesPage({
     highlightColor,
     motionPathColor: issueColor ?? '#00BBFF',
     isLooping: false,
-    coverScale: 1,
+    focusScale: jointFocusScale,
+    frameHeight: videoH || null,
     naturalSizeHint: clipSize,
   }
 
@@ -445,31 +385,16 @@ export function ViewAnglesPage({
         <View style={[styles.stageHousing, { width: housingW }]}>
           <View testID="viewAnglesStage" style={[styles.stage, { width: videoW, height: videoH || videoW }]}>
             {videoW > 0 && videoUri ? (
-              <Animated.View
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  width: panelW,
-                  height: panelH,
-                  transform: [
-                    { translateX: animTx },
-                    { translateY: animTy },
-                    { scale: animScale },
-                  ],
-                }}
-              >
-                <TechniqueAnalysisVideoPanel
-                  {...panelProps}
-                  videoKey={`${videoKey}-angles`}
-                  width={panelW}
-                  showPlaybackControls={false}
-                  autoPlay={false}
-                  interactiveScrub
-                  startFraction={startFraction}
-                  seekTo={seek}
-                />
-              </Animated.View>
+              <TechniqueAnalysisVideoPanel
+                {...panelProps}
+                videoKey={`${videoKey}-angles`}
+                width={videoW}
+                showPlaybackControls={false}
+                autoPlay={false}
+                interactiveScrub
+                startFraction={startFraction}
+                seekTo={seek}
+              />
             ) : null}
             <Pressable
               testID="viewAnglesFullscreen"
@@ -670,6 +595,8 @@ function FullscreenClip({
       {w > 0 ? (
         <TechniqueAnalysisVideoPanel
           {...panelProps}
+          frameHeight={null}
+          focusScale={1}
           videoKey={videoKey}
           width={w}
           showPlaybackControls

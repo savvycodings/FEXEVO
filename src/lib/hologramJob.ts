@@ -34,6 +34,8 @@ export type HologramState = {
   keypoints: HologramKeypoints | null
   /** Holographic close-ups per body part when the 3×3 board was used. */
   parts: HologramParts | null
+  /** 2+ = server re-cropped parts from the full body (racket/feet no longer swapped). */
+  partsVersion: number | null
   error: string | null
   /** Seedance orbit. Finger forward/back scrubs this clip. */
   orbitStatus: HologramStatus
@@ -104,7 +106,7 @@ const PART_IDS: HologramPartId[] = [
   'racket',
 ]
 
-function parseParts(raw: unknown): HologramParts | null {
+function parseParts(raw: unknown, _partsVersion: number | null = null): HologramParts | null {
   if (!raw || typeof raw !== 'object') return null
   const out: HologramParts = {}
   for (const id of PART_IDS) {
@@ -114,6 +116,23 @@ function parseParts(raw: unknown): HologramParts | null {
   return Object.keys(out).length ? out : null
 }
 
+/**
+ * Board-cell `racket` is often feet/leg. Until the server re-crops from pose (partsVersion ≥ 7),
+ * prefer the wrist close-up — same striking hand, not the feet tile.
+ */
+export function resolvePartImage(
+  parts: HologramParts | null | undefined,
+  part: HologramPartId,
+  partsVersion: number | null | undefined,
+  fallback: string | null | undefined
+): string | null {
+  if (!parts) return fallback ?? null
+  if (part === 'racket' && (partsVersion == null || partsVersion < 7)) {
+    return parts.wrist ?? parts.racket ?? fallback ?? null
+  }
+  return parts[part] ?? fallback ?? null
+}
+
 const POLL_MS = 5_000
 
 const EMPTY: HologramState = {
@@ -121,6 +140,7 @@ const EMPTY: HologramState = {
   image: null,
   keypoints: null,
   parts: null,
+  partsVersion: null,
   error: null,
   orbitStatus: 'idle',
   orbitVideo: null,
@@ -162,7 +182,8 @@ function toState(raw: unknown): HologramState | null {
     status,
     image: resolveUploadUrl(typeof body.image === 'string' ? body.image : null),
     keypoints: parseKeypoints(body.keypoints),
-    parts: parseParts(body.parts),
+    partsVersion: num(body.partsVersion),
+    parts: parseParts(body.parts, num(body.partsVersion)),
     error: typeof body.error === 'string' ? body.error : null,
     orbitStatus,
     orbitVideo,
@@ -181,7 +202,7 @@ function toState(raw: unknown): HologramState | null {
         : 'idle',
     proImage: resolveUploadUrl(typeof body.proImage === 'string' ? body.proImage : null),
     proKeypoints: parseKeypoints(body.proKeypoints),
-    proParts: parseParts(body.proParts),
+    proParts: parseParts(body.proParts, num(body.proPartsVersion)),
     proOrbitVideo,
     proOrbitDurationMs: num(body.proOrbitDurationMs),
     proOrbitFrameCount: num(body.proOrbitFrameCount),

@@ -282,6 +282,11 @@ export type TechniqueAnalysisVideoPanelProps = {
   /** `key` for Video remount (e.g. analysis id or path). */
   videoKey: string
   width: number
+  /**
+   * Lock the player to this height (e.g. View Angles stage). Uses cover-fit so the
+   * highlight zoom centres in the visible box — not a taller letterboxed panel.
+   */
+  frameHeight?: number | null
   poseFrames: PoseFrameRow[]
   totalVidFrames: number
   /**
@@ -339,7 +344,7 @@ export type TechniqueAnalysisVideoPanelProps = {
   startFraction?: number | null
   /** How much time one full-width drag covers, in milliseconds. */
   scrubSpanMs?: number
-  /** Scale the frame toward `highlightedLandmarks`. 1 leaves the picture as it is. */
+  /** Scale the frame so `highlightedLandmarks` sit in the middle of the player. 1 = no zoom. */
   focusScale?: number
   /** Parent scroll lock while a sideways drag is moving through the clip. */
   onScrubbingChange?: (active: boolean) => void
@@ -368,6 +373,7 @@ export function TechniqueAnalysisVideoPanel({
   videoUri,
   videoKey,
   width,
+  frameHeight = null,
   poseFrames,
   totalVidFrames,
   techniqueQuality: techniqueQualityProp,
@@ -442,6 +448,12 @@ export function TechniqueAnalysisVideoPanel({
   const zoomScale = useRef(new Animated.Value(1)).current
   const zoomX = useRef(new Animated.Value(0)).current
   const zoomY = useRef(new Animated.Value(0)).current
+  /** Single 0→1 spring drives scale+pan together so the ring stays centred mid-transition. */
+  const camProgress = useRef(new Animated.Value(1)).current
+  const camFrom = useRef({ fx: 0, fy: 0, s: 1 })
+  const camTo = useRef({ fx: 0, fy: 0, s: 1 })
+  const camLive = useRef({ fx: 0, fy: 0, s: 1 })
+  const videoHRef = useRef(0)
   startFractionRef.current = startFraction
   scrubSpanRef.current = scrubSpanMs
   widthRef.current = width
@@ -469,14 +481,23 @@ export function TechniqueAnalysisVideoPanel({
   )
 
   const videoH = useMemo(() => {
+    // View Angles (etc.): lock to the visible stage so focus zoom centres in that box.
+    if (frameHeight != null && frameHeight > 0) return Math.max(1, Math.round(frameHeight))
     // Full width × encoded buffer aspect (what CONTAIN paints). No orientation tall-box.
     const scale = coverScale > 1 ? coverScale : 1
     if (paintSize.w > 0 && paintSize.h > 0) {
       return Math.max(1, Math.ceil(width * (paintSize.h / paintSize.w) * scale))
     }
     return Math.max(1, Math.ceil(width * (9 / 16) * scale))
-  }, [width, paintSize, coverScale])
-  const overlayFit = coverScale > 1 ? 'cover' : 'fill'
+  }, [width, paintSize, coverScale, frameHeight])
+  const overlayFit = frameHeight != null && frameHeight > 0 ? 'cover' : coverScale > 1 ? 'cover' : 'fill'
+  videoHRef.current = videoH
+  // Seed camera at box centre before the first joint focus (avoids springing from 0,0).
+  if (width > 0 && videoH > 0 && camLive.current.fx === 0 && camLive.current.fy === 0 && camLive.current.s === 1) {
+    camLive.current = { fx: width / 2, fy: videoH / 2, s: 1 }
+    camFrom.current = { ...camLive.current }
+    camTo.current = { ...camLive.current }
+  }
 
   /** Landmarks / YOLO boxes live in OpenCV buffer space (= encoded). Never rotate for overlay. */
   const shouldRotateLandmarks = false
@@ -661,19 +682,49 @@ export function TechniqueAnalysisVideoPanel({
 
   const focusPoint = useMemo(() => {
     if (focusScale <= 1 || !highlightedLandmarks?.length || !landmarksForPoseOverlay) return null
-    let sx = 0
-    let sy = 0
-    let n = 0
-    for (const name of highlightedLandmarks) {
-      const pt = projectLmPx(name, landmarksForPoseOverlay, width, videoH, paintSize.w, paintSize.h, overlayFit)
-      if (!pt) continue
-      sx += pt.x
-      sy += pt.y
-      n += 1
+    const project = (name: string) =>
+      projectLmPx(name, landmarksForPoseOverlay, width, videoH, paintSize.w, paintSize.h, overlayFit)
+    // Torso is both hips — mid-point is the real centre. Otherwise lock onto the primary ring
+    // (first name) so we don't sit between nose/ear or ankle/toe.
+    const isTorsoHips =
+      highlightedLandmarks.length === 2 &&
+      highlightedLandmarks.includes('LEFT_HIP') &&
+      highlightedLandmarks.includes('RIGHT_HIP')
+    if (isTorsoHips) {
+      const a = project('LEFT_HIP')
+      const b = project('RIGHT_HIP')
+      if (a && b) return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     }
-    if (!n) return null
-    return { x: sx / n, y: sy / n }
+    for (const name of highlightedLandmarks) {
+      const pt = project(name)
+      if (pt) return pt
+    }
+    return null
   }, [focusScale, highlightedLandmarks, landmarksForPoseOverlay, width, videoH, paintSize, overlayFit])
+
+  const applyFocusCam = (fx: number, fy: number, s: number, boxW: number, boxH: number) => {
+    // Translate focus onto the box centre, then scale around that centre — ring stays put.
+    zoomX.setValue(boxW / 2 - fx)
+    zoomY.setValue(boxH / 2 - fy)
+    zoomScale.setValue(s)
+    camLive.current = { fx, fy, s }
+  }
+
+  useEffect(() => {
+    const id = camProgress.addListener(({ value: t }) => {
+      const a = camFrom.current
+      const b = camTo.current
+      const fx = a.fx + (b.fx - a.fx) * t
+      const fy = a.fy + (b.fy - a.fy) * t
+      const s = a.s + (b.s - a.s) * t
+      applyFocusCam(fx, fy, s, widthRef.current, videoHRef.current)
+    })
+    return () => {
+      camProgress.removeListener(id)
+    }
+    // applyFocusCam closes over stable Animated.Values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camProgress, zoomScale, zoomX, zoomY])
 
   const angleIdsKey = jointAngleIds ? jointAngleIds.join('|') : null
   const focusKey = highlightedLandmarks?.join('|') ?? ''
@@ -683,23 +734,29 @@ export function TechniqueAnalysisVideoPanel({
     const selecting = focusKeyRef.current !== focusKey
     focusKeyRef.current = focusKey
     const scale = focusPoint ? focusScale : 1
-    // Pull the joint a little toward the middle while it grows, then spring back on deselect.
-    const pull = 0.32
-    const tx = focusPoint ? (focusPoint.x - width / 2) * (1 - pull - scale) : 0
-    const ty = focusPoint ? (focusPoint.y - videoH / 2) * (1 - pull - scale) : 0
-    const motion = selecting
-      ? { useNativeDriver: true as const, speed: 18, bounciness: 5 }
-      : null
-    if (motion) {
-      Animated.spring(zoomScale, { ...motion, toValue: scale }).start()
-      Animated.spring(zoomX, { ...motion, toValue: tx }).start()
-      Animated.spring(zoomY, { ...motion, toValue: ty }).start()
+    const fx = focusPoint ? focusPoint.x : width / 2
+    const fy = focusPoint ? focusPoint.y : videoH / 2
+    if (selecting) {
+      camProgress.stopAnimation()
+      camFrom.current = { ...camLive.current }
+      camTo.current = { fx, fy, s: scale }
+      camProgress.setValue(0)
+      Animated.spring(camProgress, {
+        toValue: 1,
+        useNativeDriver: false,
+        tension: 52,
+        friction: 11,
+        overshootClamping: true,
+      }).start()
       return
     }
-    Animated.timing(zoomScale, { toValue: scale, duration: 80, useNativeDriver: true }).start()
-    Animated.timing(zoomX, { toValue: tx, duration: 80, useNativeDriver: true }).start()
-    Animated.timing(zoomY, { toValue: ty, duration: 80, useNativeDriver: true }).start()
-  }, [interactiveScrub, focusPoint, focusScale, focusKey, width, videoH, zoomScale, zoomX, zoomY])
+    camProgress.stopAnimation()
+    camFrom.current = { fx, fy, s: scale }
+    camTo.current = { fx, fy, s: scale }
+    camProgress.setValue(1)
+    applyFocusCam(fx, fy, scale, width, videoH)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [interactiveScrub, focusPoint, focusScale, focusKey, width, videoH, camProgress])
 
   useEffect(() => {
     return () => {
@@ -1236,7 +1293,7 @@ export function TechniqueAnalysisVideoPanel({
             ? {
                 width,
                 height: videoH,
-                transform: [{ scale: zoomScale }, { translateX: zoomX }, { translateY: zoomY }],
+                transform: [{ translateX: zoomX }, { translateY: zoomY }, { scale: zoomScale }],
               }
             : { width, height: videoH }
         }

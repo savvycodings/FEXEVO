@@ -1,15 +1,16 @@
 /**
- * Smart 3D rig asset slots by striking hand.
+ * Smart 3D rig asset slots.
  *
- * Left / right are separate slots. Both currently require the same v13 GLB.
- * Mesh mirroring for right-hand presentation is disabled (`smart3dHandedRig.ts`).
- * When a dedicated right GLB ships, point `RIGGED_RIGHT` at it.
+ * Ideal Form → legacy v13 (silver material path unchanged).
+ * Your Shot  → Azure Champion skins with the same bone names; left/right
+ *              GLBs already parent AXEVO_Racket under the striking hand.
  */
 
-const RIGGED_SHARED = require('../../../assets/smart3d/models/player-rigged-v13.glb') as number
+/** Ideal Form figure — do not swap for Champion skins. */
+export const RIGGED_IDEAL = require('../../../assets/smart3d/models/player-rigged-v13.glb') as number
 
-const RIGGED_LEFT = RIGGED_SHARED
-const RIGGED_RIGHT = RIGGED_SHARED
+const RIGGED_LEFT = require('../../../assets/smart3d/models/azure-champion-left.glb') as number
+const RIGGED_RIGHT = require('../../../assets/smart3d/models/azure-champion-right.glb') as number
 
 export type RigHand = 'left' | 'right'
 
@@ -24,8 +25,13 @@ export function rigHandFromProfile(profileHand: unknown, fallback: RigHand = 'ri
   return fallback
 }
 
+/** Your Shot skinned mesh for this striking hand. */
 export function rigModuleIdForHand(hand: RigHand): number {
   return hand === 'left' ? RIGGED_LEFT : RIGGED_RIGHT
+}
+
+export function idealRigModuleId(): number {
+  return RIGGED_IDEAL
 }
 
 export function leftRigUsesRightFallback(): boolean {

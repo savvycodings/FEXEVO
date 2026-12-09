@@ -776,6 +776,8 @@ export const es = {
     smart3dOrbitBuilding: "Creando la órbita…",
     smart3dViewBuilding: "Preparando la vista 3D. Aparece cuando el video está guardado.",
     smart3dOrbitHint: "Desliza a la derecha para girar adelante y a la izquierda para volver",
+    smart3dOrbitToggle: "Orbitar modelo",
+    smart3dOrbitToggleOn: "Órbita activa — toca para desplazarte",
     smart3dOrbitFailed: "No se pudo crear el video de la órbita.",
     smart3dProMissing: "Aún no hay referencia de Forma ideal para este golpe.",
     smart3dLimited3d:

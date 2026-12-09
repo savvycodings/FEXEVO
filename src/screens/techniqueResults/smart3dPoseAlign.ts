@@ -150,13 +150,13 @@ function gatherImage(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
 function gatherWorld(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
   if (!row.world || Object.keys(row.world).length < 8) return null
   const pts = new Map<string, THREE.Vector3>()
-  for (const name of JOINTS) {
-    const w = row.world[name]
-    if (!okWorld(w)) continue
-    const [x, y, z] = worldToChar(w)
-    pts.set(name, new THREE.Vector3(x, y, z))
-  }
-  if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
+    for (const name of JOINTS) {
+      const w = row.world[name]
+      if (!okWorld(w)) continue
+      const [x, y, z] = worldToChar(w)
+      pts.set(name, new THREE.Vector3(x, y, z))
+    }
+    if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
     return pts
   }
   return null

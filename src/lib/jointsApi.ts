@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { authClient } from './auth-client'
 
 export type ContactJoint = 'shoulder' | 'elbow' | 'wrist' | 'torso' | 'knee'
-/** Joint-detail pages. `feet` / `racket` are client-only (pose-derived); the /joints API does not return them. */
-export type DetailJoint = ContactJoint | 'feet' | 'racket'
+/** Joint-detail pages. `head` / `feet` / `racket` are client-only (pose-derived); the /joints API does not return them. */
+export type DetailJoint = ContactJoint | 'head' | 'feet' | 'racket'
 export type JointStatus = 'good' | 'warn' | 'bad'
 export type JointDirection =
   | 'match'
