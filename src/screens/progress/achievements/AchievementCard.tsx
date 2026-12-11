@@ -1,10 +1,9 @@
 import React from 'react'
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import type { AchievementCard as Card } from '../../../lib/achievementsCatalog'
-import { HexIcon } from './HexIcon'
 import { PG, glow } from '../progressTheme'
 
 type Props = {
@@ -21,10 +20,20 @@ export function AchievementCard({ card, theme, onPress, compact = false }: Props
   const claimable = card.kind === 'claimable'
   const pct = Math.max(0, Math.min(100, (card.current / Math.max(1, card.goal)) * 100))
 
+  const badgeSize = compact ? 34 : 40
+
   const body = (
     <>
       <View style={styles.top}>
-        <HexIcon size={compact ? 34 : 40} icon={card.icon as React.ComponentProps<typeof Ionicons>['name']} variant={earned ? 'bright' : 'dim'} />
+        <Image
+          source={card.unlockedImage}
+          style={[
+            styles.badge,
+            { width: badgeSize, height: Math.round(badgeSize * (96 / 86)) },
+            !earned && styles.badgeLocked,
+          ]}
+          resizeMode="contain"
+        />
         <View style={styles.text}>
           <Text
             allowFontScaling={false}
@@ -102,6 +111,8 @@ export function AchievementCard({ card, theme, onPress, compact = false }: Props
 
 const styles = StyleSheet.create({
   hit: { flex: 1, minWidth: 0 },
+  badge: { marginTop: 2 },
+  badgeLocked: { opacity: 0.38 },
   card: {
     flex: 1,
     borderRadius: 20,

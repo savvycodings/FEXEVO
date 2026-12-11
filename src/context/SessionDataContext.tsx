@@ -93,6 +93,8 @@ type SessionDataContextValue = {
   seasonPeriodKey: string
   gamificationLoading: boolean
   refreshGamification: () => Promise<void>
+  /** Apply a gamification payload already returned by a claim/track POST (avoids a second GET). */
+  applyGamificationState: (state: GamificationState) => void
   /** When user focuses Activities / You / Progress — refreshes stale slices (cooldown). */
   onTabFocus: () => void
   /** After profile edit or when you need fresh server data. */
@@ -469,6 +471,7 @@ export function SessionDataProvider({
       seasonPeriodKey,
       gamificationLoading,
       refreshGamification,
+      applyGamificationState,
       onTabFocus,
       invalidate,
     }),
@@ -505,6 +508,7 @@ export function SessionDataProvider({
       seasonPeriodKey,
       gamificationLoading,
       refreshGamification,
+      applyGamificationState,
       onTabFocus,
       invalidate,
     ]

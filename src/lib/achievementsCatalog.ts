@@ -6,29 +6,37 @@ export const LOCKED_BADGE_GRID = require('../../assets/achivemnets/lockedachivme
 export const ACHIEVEMENTS_GRID_PREVIEW_COUNT = 9
 
 const IMG = {
-  streak30: require('../../assets/achevmentbadges/30daysstreak.png'),
-  streak3: require('../../assets/achevmentbadges/3daystreak.png'),
-  streak7: require('../../assets/achevmentbadges/7daysstreak.png'),
-  above50: require('../../assets/achevmentbadges/above50score.png'),
-  above60Defence: require('../../assets/achevmentbadges/above60defence.png'),
-  above80: require('../../assets/achevmentbadges/above80score.png'),
-  above90: require('../../assets/achevmentbadges/above90score.png'),
-  addFriend: require('../../assets/achevmentbadges/addafriend.png'),
-  threeTechniques90: require('../../assets/achevmentbadges/atleast90for3techniques.png'),
-  coachRate100: require('../../assets/achevmentbadges/coachrateshot100.png'),
-  firstAi: require('../../assets/achevmentbadges/firstAIanalisis.png'),
-  firstCoachReview: require('../../assets/achevmentbadges/firstcoachreview.png'),
-  firstUpload: require('../../assets/achevmentbadges/firstuploud.png'),
-  improveShot: require('../../assets/achevmentbadges/improveonashot.png'),
-  netPlay60: require('../../assets/achevmentbadges/obove60fornetplay.png'),
-  smash60: require('../../assets/achevmentbadges/obove60smash.png'),
-  secret: require('../../assets/achevmentbadges/secrete.png'),
-  theGoat: require('../../assets/achevmentbadges/thegoat.png'),
-  monthlyYear: require('../../assets/achevmentbadges/uploadavideoonceamonthforayear.png'),
-  upload10: require('../../assets/achevmentbadges/uplod10vids.png'),
-  upload20: require('../../assets/achevmentbadges/uploud20vids.png'),
-  upload40: require('../../assets/achevmentbadges/uploud40vids.png'),
-  uploadFullWeek: require('../../assets/achevmentbadges/uploudforafullweek.png'),
+  streak30: require('../../assets/achevmentbadges/30-days-streak.png'),
+  streak3: require('../../assets/achevmentbadges/3-days-streak.png'),
+  streak7: require('../../assets/achevmentbadges/7-days-streak.png'),
+  above50: require('../../assets/achevmentbadges/score-50.png'),
+  above60Defence: require('../../assets/achevmentbadges/defense-above-60.png'),
+  above80: require('../../assets/achevmentbadges/score-80.png'),
+  above90: require('../../assets/achevmentbadges/score-90.png'),
+  addFriend: require('../../assets/achevmentbadges/add-a-friend.png'),
+  threeTechniques90: require('../../assets/achevmentbadges/three-90-shots.png'),
+  coachRate100: require('../../assets/achevmentbadges/perfect-coach-rating.png'),
+  firstAi: require('../../assets/achevmentbadges/first-ai-analysis.png'),
+  firstCoachReview: require('../../assets/achevmentbadges/first-coach-review.png'),
+  firstUpload: require('../../assets/achevmentbadges/first-upload.png'),
+  firstMatch: require('../../assets/achevmentbadges/first-match.png'),
+  improveShot: require('../../assets/achevmentbadges/improve-a-shot.png'),
+  netPlay: require('../../assets/achevmentbadges/netplay.png'),
+  netPlay60: require('../../assets/achevmentbadges/netplay-60.png'),
+  smash60: require('../../assets/achevmentbadges/smash-above-60.png'),
+  secret: require('../../assets/achevmentbadges/secret-badge.png'),
+  theGoat: require('../../assets/achevmentbadges/the-goat.png'),
+  monthlyYear: require('../../assets/achevmentbadges/monthly-year-upload.png'),
+  upload10: require('../../assets/achevmentbadges/10-uploads.png'),
+  upload20: require('../../assets/achevmentbadges/20-uploads.png'),
+  upload40: require('../../assets/achevmentbadges/40-uploads.png'),
+  uploadFullWeek: require('../../assets/achevmentbadges/week-upload-streak.png'),
+  weekConsistency: require('../../assets/achevmentbadges/week-consistency.png'),
+  shotAnalyzer: require('../../assets/achevmentbadges/shot-analyzer.png'),
+  techniqueImprove: require('../../assets/achevmentbadges/technique-improve.png'),
+  matches10: require('../../assets/achevmentbadges/10-matches.png'),
+  /** No dedicated win-streak art in the pack — reuse improve-a-shot until one ships. */
+  winStreak: require('../../assets/achevmentbadges/improve-a-shot.png'),
 } as const
 
 export type AchievementKind = 'unlocked' | 'claimable' | 'locked'
@@ -57,7 +65,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'play',
     icon: 'trophy-outline',
     kind: 'locked',
-    unlockedImage: IMG.firstUpload,
+    unlockedImage: IMG.firstMatch,
     labelKey: 'progress.badgeFirstMatch',
     descriptionKey: 'progress.badgeFirstMatchDesc',
   },
@@ -66,7 +74,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'play',
     icon: 'stats-chart-outline',
     kind: 'locked',
-    unlockedImage: IMG.upload10,
+    unlockedImage: IMG.matches10,
     labelKey: 'progress.badgeMatches10',
     descriptionKey: 'progress.badgeMatches10Desc',
   },
@@ -75,7 +83,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'play',
     icon: 'flame-outline',
     kind: 'locked',
-    unlockedImage: IMG.improveShot,
+    unlockedImage: IMG.winStreak,
     labelKey: 'progress.badgeWinStreak3',
     descriptionKey: 'progress.badgeWinStreak3Desc',
   },
@@ -84,7 +92,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'technique',
     icon: 'checkmark-done-outline',
     kind: 'locked',
-    unlockedImage: IMG.firstAi,
+    unlockedImage: IMG.shotAnalyzer,
     labelKey: 'progress.badgeShotAnalyzer',
     descriptionKey: 'progress.badgeShotAnalyzerDesc',
   },
@@ -93,7 +101,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'consistency',
     icon: 'calendar-outline',
     kind: 'locked',
-    unlockedImage: IMG.uploadFullWeek,
+    unlockedImage: IMG.weekConsistency,
     labelKey: 'progress.badgeWeeklyConsistency',
     descriptionKey: 'progress.badgeWeeklyConsistencyDesc',
   },
@@ -102,7 +110,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     category: 'technique',
     icon: 'trending-up-outline',
     kind: 'locked',
-    unlockedImage: IMG.threeTechniques90,
+    unlockedImage: IMG.techniqueImprove,
     labelKey: 'progress.badgeTechniqueImprover',
     descriptionKey: 'progress.badgeTechniqueImproverDesc',
   },
@@ -177,6 +185,15 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     unlockedImage: IMG.above90,
     labelKey: 'progress.badgeAbove90',
     descriptionKey: 'progress.badgeAbove90Desc',
+  },
+  {
+    key: 'netplay',
+    category: 'technique',
+    icon: 'baseball-outline',
+    kind: 'locked',
+    unlockedImage: IMG.netPlay,
+    labelKey: 'progress.badgeNetPlay',
+    descriptionKey: 'progress.badgeNetPlayDesc',
   },
   {
     key: 'net-play-60',
@@ -347,11 +364,12 @@ export function countUnlockedFromKeys(unlockedKeys: ReadonlySet<string> | string
 }
 
 export function getAchievementDetailImage(achievement: AchievementDef): number {
-  return achievement.kind === 'unlocked' ? achievement.unlockedImage : LOCKED_BADGE_DETAIL
+  // Claimable shows the real badge so newly earned art is visible before claim.
+  return achievement.kind === 'locked' ? LOCKED_BADGE_DETAIL : achievement.unlockedImage
 }
 
 export function getAchievementGridImage(achievement: AchievementDef): number {
-  return achievement.kind === 'unlocked' ? achievement.unlockedImage : LOCKED_BADGE_GRID
+  return achievement.kind === 'locked' ? LOCKED_BADGE_GRID : achievement.unlockedImage
 }
 
 export function countUnlockedAchievements(unlockedKeys?: ReadonlySet<string> | string[]): number {
@@ -377,6 +395,7 @@ const FALLBACK_GOALS: Record<string, number> = {
   'above-90': 90,
   'the-goat': 95,
   'above-60-defence': 60,
+  netplay: 1,
   'net-play-60': 60,
   'smash-60': 60,
   'three-techniques-90': 3,

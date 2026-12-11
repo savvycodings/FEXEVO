@@ -15,7 +15,6 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { GlowButton, SurfaceButton } from '../components/ui'
 import { ThemeContext } from '../context'
 import { useSessionData } from '../context/SessionDataContext'
-import { ShieldProportionalFrame } from '../components/ShieldProportionalFrame'
 import { LocalSvgAsset } from '../components/LocalSvgAsset'
 import {
   getAchievementByKey,
@@ -47,15 +46,8 @@ function AchievementDetailScreen() {
   const navigation = useNavigation<Nav>()
   const route = useRoute<Route>()
   const { width: winW } = useWindowDimensions()
-  const {
-    profileName,
-    profileImageUri,
-    profileAreaLocation,
-    overallPillarScore,
-    claimedAchievementKeys,
-    claimableAchievementKeys,
-    refreshGamification,
-  } = useSessionData()
+  const { claimedAchievementKeys, claimableAchievementKeys, applyGamificationState } =
+    useSessionData()
   const [claiming, setClaiming] = useState(false)
 
   const achievement = useMemo(() => {
@@ -72,19 +64,10 @@ function AchievementDetailScreen() {
   const horizontalPad = Math.max(20, insets.left, insets.right)
 
   const badgeSize = useMemo(() => {
-    const w = Math.min(240, Math.round(winW * 0.52))
+    const w = Math.min(260, Math.round(winW * 0.58))
     const h = Math.round((w * BADGE_NATIVE_H) / BADGE_NATIVE_W)
     return { w, h }
   }, [winW])
-
-  const shieldSize = useMemo(() => {
-    const maxW = Math.min(150, Math.round(winW * 0.34))
-    const maxH = Math.round(maxW * 1.28)
-    return { maxW, maxH }
-  }, [winW])
-
-  const scoreDisplay =
-    overallPillarScore != null ? String(overallPillarScore) : '54'
 
   const subtitleKey = isClaimed
     ? 'progress.achievementUnlocked'
@@ -94,7 +77,9 @@ function AchievementDetailScreen() {
 
   const subtitleColor = isClaimed ? PG.accent : isClaimable ? '#3DDC84' : PG.muted
 
-  const primaryLabelKey = isClaimable ? 'progress.claim' : 'progress.achievementGotIt'
+  const primaryLabel = isClaimable
+    ? t('progress.claim')
+    : t('progress.achievementCelebrate', { defaultValue: "Let's go!" })
 
   async function onShare() {
     if (!achievement) return
@@ -119,12 +104,14 @@ function AchievementDetailScreen() {
     }
     setClaiming(true)
     try {
-      await claimAchievement(achievement.key)
-      await refreshGamification()
+      const state = await claimAchievement(achievement.key)
+      if (state) {
+        applyGamificationState(state)
+      }
     } finally {
       setClaiming(false)
     }
-  }, [achievement, isClaimable, navigation, refreshGamification])
+  }, [achievement, isClaimable, navigation, applyGamificationState])
 
   if (!achievement) {
     return (
@@ -179,31 +166,14 @@ function AchievementDetailScreen() {
           </TouchableOpacity>
         </View>
 
-        <View style={[styles.badgeWrap, { height: badgeSize.h + 16 }]}>
+        <View style={[styles.badgeWrap, { height: badgeSize.h + 24 }]}>
           <Image
             source={getAchievementDetailImage(achievement)}
             style={{
-              width: isClaimed ? badgeSize.w : Math.round(badgeSize.w * 0.72),
-              height: isClaimed ? badgeSize.h : Math.round(badgeSize.h * 0.72),
+              width: isClaimed || isClaimable ? badgeSize.w : Math.round(badgeSize.w * 0.78),
+              height: isClaimed || isClaimable ? badgeSize.h : Math.round(badgeSize.h * 0.78),
             }}
             resizeMode="contain"
-          />
-        </View>
-
-        <View style={[styles.shieldWrap, { height: shieldSize.maxH }]}>
-          <ShieldProportionalFrame
-            maxWidth={shieldSize.maxW}
-            maxHeight={shieldSize.maxH}
-            variant="small"
-            coachName={profileName?.trim() ?? ''}
-            coachImageUri={profileImageUri}
-            flagCode={profileAreaLocation}
-            scoreValue={scoreDisplay}
-            showName
-            showScore
-            showFlag
-            showCrest={false}
-            showPillarScores={false}
           />
         </View>
 
@@ -225,9 +195,14 @@ function AchievementDetailScreen() {
         ]}
       >
         {isClaimable ? (
-          <GlowButton label={t(primaryLabelKey)} loading={claiming} onPress={() => void onPrimaryPress()} />
+          <GlowButton
+            label={primaryLabel}
+            loading={claiming}
+            variant="accent"
+            onPress={() => void onPrimaryPress()}
+          />
         ) : (
-          <SurfaceButton label={t(primaryLabelKey)} loading={claiming} onPress={() => void onPrimaryPress()} />
+          <SurfaceButton label={primaryLabel} loading={claiming} onPress={() => void onPrimaryPress()} />
         )}
       </View>
     </View>
@@ -283,14 +258,8 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
-    marginBottom: 8,
-  },
-  shieldWrap: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
+    marginTop: 28,
+    marginBottom: 28,
   },
   achievementName: {
     fontSize: 20,
