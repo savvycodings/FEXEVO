@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
 import { profileImageSource } from '../lib/defaultProfilePicture'
 import type { Friend } from '../lib/friendsApi'
-import { CARD_GLOW, UI } from './ui'
+import { UI } from './ui'
 import { PG } from '../screens/progress/progressTheme'
 
 const AVATAR = 56
@@ -33,72 +33,81 @@ export function FriendsSpillCarousel({ friends, onPressFriend, onPressDiscover, 
     myScore != null && Number.isFinite(myScore) ? String(Math.round(myScore)) : null
 
   return (
-    <LinearGradient
-      colors={[PG.cardTop, PG.cardBottom]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 0, y: 1 }}
-      style={styles.wrap}
-      testID="friends-spill"
-    >
-      <View style={styles.header}>
-        <Text allowFontScaling={false} style={[styles.title, { fontFamily: theme.semiBoldFont }]}>
-          {t('inviteExtra.friendsSpillTitle')}
-        </Text>
-        {scoreLabel ? (
-          <View style={styles.youPill}>
-            <Text allowFontScaling={false} style={[styles.youLabel, { fontFamily: theme.mediumFont }]}>
-              {t('inviteExtra.friendsSpillYou')}
-            </Text>
-            <View style={styles.scoreChip}>
-              <Text allowFontScaling={false} style={[styles.scoreText, { fontFamily: theme.semiBoldFont }]}>
-                {scoreLabel}
+    // Outer shell holds the soft halo; inner keeps inset glow + clip.
+    // Putting both boxShadows on one rounded view bleeds bright blue pips at the corners on iOS.
+    <View style={styles.glowShell} testID="friends-spill">
+      <LinearGradient
+        colors={[PG.cardTop, PG.cardBottom]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={styles.wrap}
+      >
+        <View style={styles.header}>
+          <Text allowFontScaling={false} style={[styles.title, { fontFamily: theme.semiBoldFont }]}>
+            {t('inviteExtra.friendsSpillTitle')}
+          </Text>
+          {scoreLabel ? (
+            <View style={styles.youPill}>
+              <Text allowFontScaling={false} style={[styles.youLabel, { fontFamily: theme.mediumFont }]}>
+                {t('inviteExtra.friendsSpillYou')}
               </Text>
+              <View style={styles.scoreChip}>
+                <Text allowFontScaling={false} style={[styles.scoreText, { fontFamily: theme.semiBoldFont }]}>
+                  {scoreLabel}
+                </Text>
+              </View>
             </View>
-          </View>
-        ) : null}
-      </View>
-      <View style={styles.row}>
-        {shown.map((f) => (
+          ) : null}
+        </View>
+        <View style={styles.row}>
+          {shown.map((f) => (
+            <TouchableOpacity
+              key={f.id}
+              style={styles.item}
+              onPress={() => onPressFriend(f)}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={f.name}
+            >
+              <View style={styles.avatarRing}>
+                <Image source={profileImageSource(f.imageUri)} style={styles.avatar} />
+              </View>
+            </TouchableOpacity>
+          ))}
           <TouchableOpacity
-            key={f.id}
             style={styles.item}
-            onPress={() => onPressFriend(f)}
+            onPress={onPressDiscover}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel={f.name}
+            accessibilityLabel={t('inviteExtra.friendsSpillDiscover')}
+            testID="friends-spill-discover"
           >
-            <View style={styles.avatarRing}>
-              <Image source={profileImageSource(f.imageUri)} style={styles.avatar} />
+            <View style={[styles.avatarRing, styles.plusRing]}>
+              <Ionicons name="add" size={28} color={UI.accent} />
             </View>
           </TouchableOpacity>
-        ))}
-        <TouchableOpacity
-          style={styles.item}
-          onPress={onPressDiscover}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel={t('inviteExtra.friendsSpillDiscover')}
-          testID="friends-spill-discover"
-        >
-          <View style={[styles.avatarRing, styles.plusRing]}>
-            <Ionicons name="add" size={28} color={UI.accent} />
-          </View>
-        </TouchableOpacity>
-      </View>
-    </LinearGradient>
+        </View>
+      </LinearGradient>
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
-  wrap: {
+  glowShell: {
     marginTop: 14,
+    borderRadius: UI.radiusCard,
+    // Outer halo only — must not share a view with overflow:'hidden' / inset glow.
+    boxShadow: '0px 0px 20px 0px #0048FF33',
+  },
+  wrap: {
     borderRadius: UI.radiusCard,
     borderWidth: 1,
     borderColor: UI.cardBorder,
     paddingTop: 12,
     paddingBottom: 14,
     overflow: 'hidden',
-    ...CARD_GLOW,
+    // Inset glow only (CARD_GLOW's inner half).
+    boxShadow: '0px 0px 30px 0px #0048FF80 inset',
   },
   header: {
     flexDirection: 'row',

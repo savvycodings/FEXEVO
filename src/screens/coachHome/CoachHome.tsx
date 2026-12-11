@@ -891,7 +891,8 @@ function PerformanceCard({
                         style={styles.barStreak}
                         contentFit="fill"
                       />
-                      <GlowDot style={{ left: -21, top: 89 - height - 23 }} />
+                      {/* Center 52px glow on 7px bar: (7 - 52) / 2 */}
+                      <GlowDot style={{ left: -22.5, top: 89 - height - 23 }} />
                     </>
                   ) : null}
                 </View>

@@ -1290,19 +1290,33 @@ export function Smart3DView({
         : coverPlacement(stageW, stageH, coverW, coverH)
       : null
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose()
-      return true
-    })
-    return () => sub.remove()
-  }, [onClose])
-
   const setShellHeaderOverride = useSetShellHeaderOverride()
   // Parents pass a fresh onClose each render; setting the header re-renders them, so the
   // focus effect must not depend on it or it loops.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const detailRef = useRef(detail)
+  detailRef.current = detail
+  const detailFromEntryRef = useRef(detailFromEntry)
+  detailFromEntryRef.current = detailFromEntry
+
+  /** Joint detail back → 3D Movement player; only leave Smart 3D from the player (or entry deep-link). */
+  const leaveDetailOrClose = useCallback(() => {
+    if (detailRef.current && !detailFromEntryRef.current) {
+      setDetail(null)
+      return
+    }
+    setShellHeaderOverride(null)
+    onCloseRef.current()
+  }, [setShellHeaderOverride])
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      leaveDetailOrClose()
+      return true
+    })
+    return () => sub.remove()
+  }, [leaveDetailOrClose])
 
   // Only Full Body Analysis swaps the shell header. React state (not a module store) so
   // leaving / Fast Refresh cannot leave other pages with a blank left nav.
@@ -1311,13 +1325,10 @@ export function Smart3DView({
       const title = t('analysis.smart3dTitle')
       setShellHeaderOverride({
         title,
-        onBack: () => {
-          setShellHeaderOverride(null)
-          onCloseRef.current()
-        },
+        onBack: () => leaveDetailOrClose(),
       })
       return () => setShellHeaderOverride(null)
-    }, [setShellHeaderOverride, t])
+    }, [setShellHeaderOverride, t, leaveDetailOrClose])
   )
 
   const tabs = [
@@ -1370,7 +1381,7 @@ export function Smart3DView({
     }
     const partKey = selected ?? detail
     const side = contactJoints?.side ?? strikingSide
-    // Shoulder/torso board cells frame arm/legs — focus the full hologram like head does.
+    // Full-body hologram + pose focus stays sharp on phones; pre-cropped cells are soft blow-ups.
     const playerView = hologramPartView(hologram.keypoints, partKey, side)
     const proView = hologramPartView(hologram.proKeypoints, partKey, side)
     return (

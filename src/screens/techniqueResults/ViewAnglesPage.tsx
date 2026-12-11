@@ -112,6 +112,43 @@ export function bodyCenter(row: PoseFrameRow | null): { x: number; y: number } {
   }
 }
 
+/**
+ * Person centre for Action Plan thumbs: bbox mid of visible body landmarks at contact.
+ * Uses pose already on the phone (no extra decode / ML). Prefer this over frame-centre
+ * so off-centre players stay in the crop.
+ */
+export function personFocusPoint(row: PoseFrameRow | null): { x: number; y: number } {
+  if (!row) return { x: 0.5, y: 0.5 }
+  const names = [
+    'NOSE',
+    'LEFT_SHOULDER',
+    'RIGHT_SHOULDER',
+    'LEFT_ELBOW',
+    'RIGHT_ELBOW',
+    'LEFT_WRIST',
+    'RIGHT_WRIST',
+    'LEFT_HIP',
+    'RIGHT_HIP',
+    'LEFT_KNEE',
+    'RIGHT_KNEE',
+    'LEFT_ANKLE',
+    'RIGHT_ANKLE',
+  ]
+  const pts = names.map((n) => row.landmarks[n]).filter((p) => landmarkVisOk(p))
+  if (pts.length < 2) return bodyCenter(row)
+  let minX = 1
+  let maxX = 0
+  let minY = 1
+  let maxY = 0
+  for (const p of pts) {
+    minX = Math.min(minX, p!.x)
+    maxX = Math.max(maxX, p!.x)
+    minY = Math.min(minY, p!.y)
+    maxY = Math.max(maxY, p!.y)
+  }
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }
+}
+
 /** Normalized (0–1) focus point for a selected joint on a pose frame, falling back to body center. */
 export function jointFocusPoint(
   row: PoseFrameRow | null,

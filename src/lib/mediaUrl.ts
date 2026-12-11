@@ -59,8 +59,16 @@ export function resolveUploadUrl(path: string | null | undefined): string | null
   if (isGeneratedHologramPath(trimmed)) {
     return withNgrokSkip(`${generatedMediaHost()}${trimmed}`)
   }
+  // Profile avatars are written by this API (`/uploads/profile/...`) — keep them on the API host.
+  // Rewriting to the filmed/Railway media host 404s and blanks friend-request tiles.
+  if (trimmed.startsWith('/uploads/profile/')) {
+    return withNgrokSkip(`${apiHost()}${trimmed}`)
+  }
   if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/pro-library/')) {
     return withNgrokSkip(`${filmedMediaHost()}${trimmed}`)
+  }
+  if (trimmed.startsWith('/')) {
+    return withNgrokSkip(`${apiHost()}${trimmed}`)
   }
   return trimmed
 }

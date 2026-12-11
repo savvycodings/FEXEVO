@@ -24,8 +24,13 @@ export function profileImageToAbsoluteUri(
 }
 
 export function profileImageSource(imageUri: string | null | undefined): ImageSourcePropType {
-  if (hasProfileImage(imageUri)) return { uri: String(imageUri).trim() }
-  return DEFAULT_PROFILE_PICTURE
+  if (!hasProfileImage(imageUri)) return DEFAULT_PROFILE_PICTURE
+  const uri = String(imageUri).trim()
+  // `<Image>` only loads absolute / data / file URIs. Relative leftovers would render blank.
+  if (!/^https?:\/\//i.test(uri) && !uri.startsWith('file:') && !uri.startsWith('data:')) {
+    return DEFAULT_PROFILE_PICTURE
+  }
+  return { uri }
 }
 
 export function profileImageSourceFromRaw(

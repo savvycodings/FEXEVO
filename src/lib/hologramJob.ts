@@ -119,6 +119,7 @@ function parseParts(raw: unknown, _partsVersion: number | null = null): Hologram
 /**
  * Board-cell `racket` is often feet/leg. Until the server re-crops from pose (partsVersion ≥ 7),
  * prefer the wrist close-up — same striking hand, not the feet tile.
+ * Callers with hologram keypoints should prefer `hologramPartView` on the full still instead.
  */
 export function resolvePartImage(
   parts: HologramParts | null | undefined,

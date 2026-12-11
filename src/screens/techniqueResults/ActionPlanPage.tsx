@@ -13,11 +13,11 @@ import { BodyPartGlyph } from './bodyPartGlyphs'
 import type { BodyPartId } from './jointIcons'
 import { dominantSide } from './movementTimeline'
 import { actionPlanFixes, type PriorityFix } from './priorityFixes'
-import { jointFocusPoint, type ViewJoint } from './ViewAnglesPage'
+import { personFocusPoint } from './ViewAnglesPage'
 
-/** Same zoom as View Angles “angles” mode — crop the priority joint into the thumb. */
-const JOINT_THUMB_ZOOM = 1.45
-/** Default cover aspect (height/width) until we know the clip — phone portraits. */
+/** Mild zoom so the person fills the thumb without a harsh centre crop. */
+const PERSON_THUMB_ZOOM = 1.28
+/** Default cover aspect (height/width) until Image onLoad reports the real size. */
 const DEFAULT_ASPECT = 16 / 9
 
 type Props = {
@@ -103,7 +103,8 @@ function metricParts(reading: JointReading | null) {
 }
 
 /**
- * Priority-card still: same joint zoom framing as View Angles (elbow → elbow crop, torso → hips, …).
+ * Priority-card still: pans/zooms the contact still so the *person* (pose bbox) sits in frame.
+ * Pose is already loaded for the analysis — only a few landmark averages + a GPU transform.
  */
 function PriorityJointThumb({
   thumbUri,
@@ -115,17 +116,36 @@ function PriorityJointThumb({
   focus: { x: number; y: number }
 }) {
   const [box, setBox] = useState({ w: 0, h: 0 })
+  /** height / width of the still (or video fallback). Wrong aspect put people in the corner. */
+  const [aspect, setAspect] = useState(DEFAULT_ASPECT)
   const onLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout
     if (w <= 0 || h <= 0) return
     setBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
   }
+  const onStillLoad = (e: { nativeEvent: { source?: { width?: number; height?: number } } }) => {
+    const w = e.nativeEvent.source?.width
+    const h = e.nativeEvent.source?.height
+    if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+      const next = h / w
+      setAspect((prev) => (Math.abs(prev - next) < 0.01 ? prev : next))
+    }
+  }
 
-  const zoom = JOINT_THUMB_ZOOM
-  const aspect = DEFAULT_ASPECT
+  const zoom = PERSON_THUMB_ZOOM
+  // Cover the thumb box with a panel matching the still's aspect, then pan to `focus`.
   const coverSide = Math.max(box.w, box.h)
-  const panelW = coverSide > 0 ? (aspect >= 1 ? coverSide : coverSide / aspect) : 0
-  const panelH = panelW * aspect
+  let panelW = 0
+  let panelH = 0
+  if (coverSide > 0 && box.w > 0 && box.h > 0) {
+    // Smallest panel that still covers the box at this aspect (same idea as resizeMode cover).
+    panelW = Math.max(box.w, box.h / aspect)
+    panelH = panelW * aspect
+    if (panelH < box.h) {
+      panelH = box.h
+      panelW = panelH / aspect
+    }
+  }
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
   const tx =
     box.w > 0 && panelW > 0
@@ -157,7 +177,12 @@ function PriorityJointThumb({
           }}
         >
           {thumbUri ? (
-            <Image source={{ uri: thumbUri }} style={styles.thumbImg} resizeMode="cover" />
+            <Image
+              source={{ uri: thumbUri }}
+              style={styles.thumbImg}
+              resizeMode="cover"
+              onLoad={onStillLoad}
+            />
           ) : videoUri ? (
             <Video
               source={{ uri: videoUri }}
@@ -170,7 +195,12 @@ function PriorityJointThumb({
           ) : null}
         </View>
       ) : thumbUri ? (
-        <Image source={{ uri: thumbUri }} style={styles.thumbImg} resizeMode="cover" />
+        <Image
+          source={{ uri: thumbUri }}
+          style={styles.thumbImg}
+          resizeMode="cover"
+          onLoad={onStillLoad}
+        />
       ) : videoUri ? (
         <Video
           source={{ uri: videoUri }}
@@ -257,10 +287,8 @@ export function ActionPlanPage({
   const firstReading = reading(ordered.first.id)
   const firstCue = coachingCue(ordered.first.id, firstReading)
   const firstMetrics = metricParts(firstReading)
-  const firstFocus = useMemo(
-    () => jointFocusPoint(contactPose, ordered.first.id as ViewJoint, side),
-    [contactPose, ordered.first.id, side],
-  )
+  // Frame the person (pose bbox), not frame-centre / a single joint — keeps off-centre shots readable.
+  const firstFocus = useMemo(() => personFocusPoint(contactPose), [contactPose])
 
   return (
     <View style={styles.page} testID="action-plan">

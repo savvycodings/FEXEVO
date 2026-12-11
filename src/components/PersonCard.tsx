@@ -1,9 +1,9 @@
-import React, { useContext, useState, type ReactNode } from 'react'
-import { Image, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import React, { useContext, useEffect, useState, type ReactNode } from 'react'
+import { Image, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, type ImageSourcePropType } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { ThemeContext } from '../context'
 import { CARD_GLOW, UI } from './ui'
-import { profileImageSource } from '../lib/defaultProfilePicture'
+import { DEFAULT_PROFILE_PICTURE, profileImageSource } from '../lib/defaultProfilePicture'
 import { fitChipCount } from '../lib/coachSpecialties'
 import { TierShield } from './TierShield'
 import { VerifiedBadge } from './VerifiedBadge'
@@ -105,13 +105,18 @@ export function PersonCard({
   const coach = variant === 'coach'
   const narrow = width < NARROW_SCREEN
   const avatar = coach ? (narrow ? AVATAR_COACH_NARROW : AVATAR_COACH) : AVATAR
+  const [avatarSource, setAvatarSource] = useState<ImageSourcePropType>(() => profileImageSource(imageUri))
+  useEffect(() => {
+    setAvatarSource(profileImageSource(imageUri))
+  }, [imageUri])
 
   const identity = (
     <>
       <Image
-        source={profileImageSource(imageUri)}
+        source={avatarSource}
         style={{ width: avatar, height: avatar, borderRadius: avatar / 2 }}
         resizeMode="cover"
+        onError={() => setAvatarSource(DEFAULT_PROFILE_PICTURE)}
       />
       <View style={styles.textCol}>
         <View style={styles.nameRow}>

@@ -1,13 +1,24 @@
-import React, { useContext } from 'react'
-import { Image, StyleSheet, Text, View } from 'react-native'
+import React, { useContext, useState } from 'react'
+import { Image, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
-import { profileImageSource } from '../lib/defaultProfilePicture'
+import { DEFAULT_PROFILE_PICTURE, profileImageSource } from '../lib/defaultProfilePicture'
 import type { MutualFriends } from '../lib/friendsApi'
 import { UI } from './ui'
 
 const SIZE = 22
 const OVERLAP = 8
+
+function MutualAvatar({ imageUri, style }: { imageUri: string | null; style: object }) {
+  const [source, setSource] = useState<ImageSourcePropType>(() => profileImageSource(imageUri))
+  return (
+    <Image
+      source={source}
+      style={style}
+      onError={() => setSource(DEFAULT_PROFILE_PICTURE)}
+    />
+  )
+}
 
 /** Up to 3 overlapping mutual-friend avatars plus "N mutual friends". Renders nothing at 0. */
 export function MutualFriendsStack({ mutual }: { mutual: MutualFriends }) {
@@ -19,9 +30,9 @@ export function MutualFriendsStack({ mutual }: { mutual: MutualFriends }) {
     <View style={styles.row}>
       <View style={[styles.stack, { width: SIZE + (shown.length - 1) * (SIZE - OVERLAP) }]}>
         {shown.map((f, i) => (
-          <Image
+          <MutualAvatar
             key={f.id}
-            source={profileImageSource(f.imageUri)}
+            imageUri={f.imageUri}
             style={[styles.avatar, { left: i * (SIZE - OVERLAP), zIndex: shown.length - i }]}
           />
         ))}

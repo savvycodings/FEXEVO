@@ -1,6 +1,6 @@
-import React from 'react'
-import { Image, StyleSheet, View } from 'react-native'
-import { profileImageSource } from '../lib/defaultProfilePicture'
+import React, { useEffect, useState } from 'react'
+import { Image, StyleSheet, View, type ImageSourcePropType } from 'react-native'
+import { DEFAULT_PROFILE_PICTURE, profileImageSource } from '../lib/defaultProfilePicture'
 import { findCountry } from '../lib/countries'
 
 /** Round avatar with the player's country flag in a circle at the bottom-right (when known). */
@@ -18,15 +18,23 @@ export function AvatarWithFlag({
 }) {
   const country = findCountry(areaLocation)
   const flag = Math.round(size * 0.28)
+  const [source, setSource] = useState<ImageSourcePropType>(() => profileImageSource(imageUri))
+
+  useEffect(() => {
+    setSource(profileImageSource(imageUri))
+  }, [imageUri])
+
   return (
     <View style={{ width: size, height: size }}>
       <Image
-        source={profileImageSource(imageUri)}
+        source={source}
         style={[
           { width: size, height: size, borderRadius: size / 2 },
           ring ? styles.ring : null,
         ]}
         resizeMode="cover"
+        // Broken / 404 URLs otherwise leave a blank circle; keep the country badge either way.
+        onError={() => setSource(DEFAULT_PROFILE_PICTURE)}
       />
       {country ? (
         <View

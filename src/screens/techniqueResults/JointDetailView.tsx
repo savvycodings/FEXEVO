@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { BackHandler, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { FullscreenSafeArea } from '../../components/FullscreenSafeArea'
 import { ResizeMode, Video } from 'expo-av'
@@ -40,11 +41,10 @@ type Props = {
    */
   partImage?: string | null
   /**
-   * When set (shoulder / torso), zooms the full hologram onto this joint so the
-   * board-cell arm/leg crops are not used.
+   * When set, zooms the full hologram onto this joint (sharp on phones vs pre-cropped cells).
    */
   partFocus?: { x: number; y: number } | null
-  /** Scale applied with `partFocus` (≈2.2–2.9 — not a soft 4× blow-up). */
+  /** Scale applied with `partFocus` (≈1.9 racket … ≈2.9 wrist — not a soft 4× blow-up). */
   partFocusZoom?: number
   /** Ideal Form hologram, shown beside the player's on the Ideal Form tab. */
   proHologramImage?: string | null
@@ -162,8 +162,8 @@ function ControlButton({
 }
 
 /**
- * Joint close-up. Player shows the holographic part cell (or the placeholder until it exists).
- * Optional `focus` zooms the full-body still onto shoulder/torso (board cells frame arm/legs).
+ * Joint close-up. Prefer the full-body hologram + `focus`/`focusZoom` (sharp on phones);
+ * fall back to a pre-cropped part cell / placeholder when keypoints are missing.
  */
 function JointStage({
   tag,
@@ -224,7 +224,9 @@ function JointStage({
       <View style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]} {...pan.panHandlers}>
         <Image
           source={imageUri ? { uri: imageUri } : PLACEHOLDER}
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={imageUri ?? 'joint-placeholder'}
           style={[
             styles.fill,
             {
@@ -321,8 +323,8 @@ function HeldOrbit({ uri, fraction, durationMs }: { uri: string; fraction: numbe
 function ClipPicture({ clip, fraction }: { clip: OrbitClip | null | undefined; fraction: number }) {
   // Prefer the holographic orbit video; otherwise the Nano Banana still — never the stock body art.
   if (clip?.video) return <HeldOrbit uri={clip.video} fraction={fraction} durationMs={clip.durationMs} />
-  if (clip?.image) return <Image source={{ uri: clip.image }} resizeMode="cover" style={styles.fill} />
-  return <Image source={BODY} resizeMode="cover" style={styles.fill} />
+  if (clip?.image) return <Image source={{ uri: clip.image }} contentFit="cover" style={styles.fill} />
+  return <Image source={BODY} contentFit="cover" style={styles.fill} />
 }
 
 /**
