@@ -113,6 +113,8 @@ export type StudentReviewTagParams = StudentShotSelectParams & {
 
 export type MyCoachTabStackParamList = {
   MyCoachMain: undefined;
+  /** Coach playlist — opened from My Students (not a bottom tab). */
+  CoachPlaylist: undefined;
   StudentProfile: CoachStudentChatParams;
   StudentShotCategory: StudentShotCategoryParams;
   StudentShotSelect: StudentShotSelectParams;

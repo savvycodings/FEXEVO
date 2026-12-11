@@ -23,6 +23,7 @@ import { ThemeContext } from '../context'
 import { useSessionData } from '../context/SessionDataContext'
 import { vercel as defaultTheme } from '../theme'
 import { LocalSvgAsset, prefetchSvgAssets } from '../components/LocalSvgAsset'
+import { NavIconPlaylist } from '../components/NavTabIcons'
 import { ProfileHeroScoreBlock } from '../components/ProfileHeroScoreBlock'
 import { StaggerChildren, usePageFocusKey } from '../components/PageEntrance'
 import { MyCoachSwipeableStudentCard } from './myCoach/SwipeableStudentCard'
@@ -233,6 +234,10 @@ export function MyCoachScreen() {
     ;(navigation as NativeStackNavigationProp<MainStackParamList>).navigate('CoachAddPeople')
   }, [navigation])
 
+  const onOpenPlaylist = useCallback(() => {
+    navigation.navigate('CoachPlaylist')
+  }, [navigation])
+
   const onOpenCoachReview = useCallback(
     (reviewId: string) => {
       setStudents((prev) =>
@@ -342,15 +347,39 @@ export function MyCoachScreen() {
             <Text allowFontScaling={false} style={[styles.studentsTitle, { fontFamily: theme.regularFont }]}>
               {t('myCoach.students')}
             </Text>
-            <TouchableOpacity
-              onPress={onAddNewStudent}
-              activeOpacity={0.85}
-              style={styles.addNewTouch}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel={t('myCoach.addNew')}
-            >
-              <AddNewStudentButtonPill mediumFont={theme.mediumFont} />
-            </TouchableOpacity>
+            <View style={styles.studentsActions}>
+              <TouchableOpacity
+                onPress={onOpenPlaylist}
+                activeOpacity={0.85}
+                style={styles.playlistTouch}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={t('tabs.playlist')}
+                testID="my-students-playlist"
+              >
+                <View
+                  style={[
+                    styles.playlistBtn,
+                    {
+                      height: ADD_NEW_PILL_H,
+                      width: ADD_NEW_PILL_H,
+                      borderRadius: ADD_NEW_PILL_H / 2,
+                    },
+                  ]}
+                >
+                  <NavIconPlaylist color="#00B8FF" size={20} />
+                </View>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onAddNewStudent}
+                activeOpacity={0.85}
+                style={styles.addNewTouch}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel={t('myCoach.addNew')}
+              >
+                <AddNewStudentButtonPill mediumFont={theme.mediumFont} />
+              </TouchableOpacity>
+            </View>
           </View>
           <View style={styles.legendRow}>
             <View style={styles.legendItem}>
@@ -431,6 +460,23 @@ const styles = StyleSheet.create({
     minWidth: 0,
     color: '#FFFFFF',
     fontSize: 28,
+  },
+  studentsActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flexShrink: 0,
+  },
+  playlistTouch: {
+    justifyContent: 'center',
+    height: ADD_NEW_BTN_OUTER_H,
+  },
+  playlistBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: ADD_NEW_RING,
+    backgroundColor: 'transparent',
   },
   addNewTouch: {
     justifyContent: 'center',

@@ -120,7 +120,10 @@ export function MainTabBarChrome({ activeTab }: Props) {
           params: { screen: "MyCoachMain" },
         });
       } else if (screen === "Playlist") {
-        navigation.navigate("Main", { screen: "Playlist" });
+        navigation.navigate("Main", {
+          screen: "MyCoach",
+          params: { screen: "CoachPlaylist" },
+        });
       } else {
         navigation.navigate("Main", { screen: screen as "AICoach" | "Activities" });
       }
@@ -140,7 +143,8 @@ export function MainTabBarChrome({ activeTab }: Props) {
   const visibleTabs = TAB_ORDER.filter(
     (tab) =>
       !(viewerIsCoach && tab === "AICoach") &&
-      !(!viewerIsCoach && tab === "Playlist") &&
+      // Playlist moved under My Students — never show in the bottom bar.
+      tab !== "Playlist" &&
       !(!viewerIsCoach && tab === "MyCoach")
   );
 

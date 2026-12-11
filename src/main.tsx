@@ -156,6 +156,7 @@ function MyCoachTabStack() {
   return (
     <MyCoachStack.Navigator initialRouteName="MyCoachMain" screenOptions={screenOptions}>
       <MyCoachStack.Screen name="MyCoachMain" component={MyCoachScreen} />
+      <MyCoachStack.Screen name="CoachPlaylist" component={CoachPlaylistScreen} layout={screenEntranceLayout} />
       <MyCoachStack.Screen name="StudentProfile" component={StudentProfileScreen} />
       <MyCoachStack.Screen name="StudentShotCategory" component={StudentShotCategoryScreen} />
       <MyCoachStack.Screen name="StudentShotSelect" component={StudentShotSelectScreen} />
@@ -389,7 +390,11 @@ function MainTabsLayoutInner({
           params: { screen: 'MyCoachMain' },
         })
       } else if (screen === 'Playlist') {
-        stackNavigation.navigate('Main', { screen: 'Playlist' })
+        // Playlist lives under My Students now (not a bottom tab).
+        stackNavigation.navigate('Main', {
+          screen: 'MyCoach',
+          params: { screen: 'CoachPlaylist' },
+        })
       } else {
         stackNavigation.navigate('Main', { screen: screen as 'AICoach' | 'Activities' })
       }
@@ -657,7 +662,8 @@ function MainTabsLayoutInner({
                   },
                 }
               : {}),
-            ...(route.name === 'Playlist' && !viewerIsCoach
+            // Playlist is opened from My Students — keep the tab registered but never show it.
+            ...(route.name === 'Playlist'
               ? {
                   tabBarButton: () => null,
                   tabBarItemStyle: {

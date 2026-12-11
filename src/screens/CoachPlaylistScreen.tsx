@@ -24,6 +24,7 @@ import { DOMAIN } from '../../constants'
 import { fetchCoachSubmissions, type CoachSubmission } from '../lib/coachSubmissionsApi'
 import { displayTrainShotTitle } from '../lib/trainShotDisplay'
 import { getMainStackNavigation } from '../lib/mainStackNavigation'
+import { useSetShellHeaderOverride } from '../lib/shellHeaderOverride'
 
 const PLAY_ICON = require('../../assets/playlist/playicon.svg')
 const BIN_ICON = require('../../assets/playlist/binicon.svg')
@@ -196,6 +197,7 @@ export function CoachPlaylistScreen() {
   const insets = useSafeAreaInsets()
   const navigation = useNavigation()
   const { width: winW } = useWindowDimensions()
+  const setShellHeaderOverride = useSetShellHeaderOverride()
 
   const [submissions, setSubmissions] = useState<CoachSubmission[]>([])
   const [loading, setLoading] = useState(true)
@@ -231,6 +233,24 @@ export function CoachPlaylistScreen() {
     useCallback(() => {
       void loadSubmissions()
     }, [loadSubmissions])
+  )
+
+  // Page-local shell only: back + “My Students” title (same AnalysisLocalHeader used elsewhere).
+  useFocusEffect(
+    useCallback(() => {
+      if (!navigation.canGoBack()) {
+        setShellHeaderOverride(null)
+        return () => setShellHeaderOverride(null)
+      }
+      setShellHeaderOverride({
+        title: t('tabs.myStudents'),
+        onBack: () => {
+          setShellHeaderOverride(null)
+          navigation.goBack()
+        },
+      })
+      return () => setShellHeaderOverride(null)
+    }, [navigation, setShellHeaderOverride, t])
   )
 
   const openCoachReview = useCallback(
