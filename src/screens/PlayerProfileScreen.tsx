@@ -32,10 +32,8 @@ import {
   unfriend,
   type RelationshipStatus,
 } from '../lib/friendsApi'
-import {
-  fetchPlayerRecentVideos,
-  fetchPublicPlayerProfile,
-} from '../lib/leaderboardPlayerApi'
+import { fetchPublicPlayerProfile } from '../lib/leaderboardPlayerApi'
+import { fetchPlayerProfileMedia } from '../lib/playerProfileMediaApi'
 import { resolveUploadUrl } from '../lib/mediaUrl'
 import type { MainStackParamList } from '../navigation/types'
 
@@ -104,9 +102,9 @@ export function PlayerProfileScreen() {
     ;(async () => {
       setLoading(true)
       try {
-        const [profile, videos] = await Promise.all([
+        const [profile, gallery] = await Promise.all([
           fetchPublicPlayerProfile(userId),
-          fetchPlayerRecentVideos(userId, 3),
+          fetchPlayerProfileMedia(userId),
         ])
         if (cancelled) return
         if (profile) {
@@ -119,10 +117,12 @@ export function PlayerProfileScreen() {
           setTotalXp(profile.totalXp ?? 0)
         }
         setMedia(
-          videos.map((v) => ({
-            id: v.analysisId,
-            uri: videoUri(v.videoPath),
-            kind: 'video' as const,
+          gallery.slice(0, 6).map((item) => ({
+            id: item.id,
+            uri:
+              resolveUploadUrl(item.thumbUrl || item.mediaUrl) ??
+              videoUri(item.thumbUrl || item.mediaUrl),
+            kind: item.kind === 'video' ? ('video' as const) : ('photo' as const),
           })),
         )
       } finally {
@@ -176,12 +176,19 @@ export function PlayerProfileScreen() {
   }, [busy, friendStatus, isDemo, isSelf, loadRelationship, requestId, showToast, t, userId])
 
   const onMessagePress = useCallback(() => {
-    if (friendStatus !== 'friends') {
+    if (isSelf) return
+    if (isDemo || !userId) {
       showToast(t('inviteExtra.messageNeedFriend'))
       return
     }
-    showToast(t('inviteExtra.messageComingSoon'))
-  }, [friendStatus, showToast, t])
+    // Open even if relationship is still loading — the chat API enforces friendship.
+    navigation.navigate('FriendChat', {
+      peerUserId: userId,
+      peerName: displayName,
+      peerLocation: areaLocation ?? undefined,
+      peerImageUri: imageUri ?? null,
+    })
+  }, [areaLocation, displayName, imageUri, isDemo, isSelf, navigation, showToast, t, userId])
 
   const screenBg = theme.backgroundColor ?? UI.pageBg
 

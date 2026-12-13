@@ -31,7 +31,6 @@ import { PersonCard } from "../components/PersonCard";
 import { FriendsSpillCarousel } from "../components/FriendsSpillCarousel";
 import { GlowButton, UI } from "../components/ui";
 import { useSessionData } from "../context/SessionDataContext";
-import { withDemoFriends } from "../lib/demoFriends";
 import { PillChip, SegmentedPills } from "./progress/SegmentedPills";
 import { COACH_SPECIALTY_KEYS, specialtyI18nKey, type CoachSpecialtyKey } from "../lib/coachSpecialties";
 import { findCountry } from "../lib/countries";
@@ -172,8 +171,7 @@ export function InviteFriendScreen() {
     });
   }, [coaches, query, coachFilter, coachSpecialty, myCountry, sort]);
 
-  /** Real friends plus a few demo faces when the list is thin, so the spill always has content. */
-  const displayFriends = useMemo(() => (friends == null ? null : withDemoFriends(friends)), [friends]);
+  const displayFriends = friends;
 
   const visibleFriends = useMemo(() => {
     if (displayFriends == null) return null;

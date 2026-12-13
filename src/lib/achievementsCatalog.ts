@@ -35,8 +35,7 @@ const IMG = {
   shotAnalyzer: require('../../assets/achevmentbadges/shot-analyzer.png'),
   techniqueImprove: require('../../assets/achevmentbadges/technique-improve.png'),
   matches10: require('../../assets/achevmentbadges/10-matches.png'),
-  /** No dedicated win-streak art in the pack — reuse improve-a-shot until one ships. */
-  winStreak: require('../../assets/achevmentbadges/improve-a-shot.png'),
+  winStreak: require('../../assets/achevmentbadges/win-streak.png'),
 } as const
 
 export type AchievementKind = 'unlocked' | 'claimable' | 'locked'

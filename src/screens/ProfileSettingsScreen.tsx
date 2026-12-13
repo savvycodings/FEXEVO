@@ -1281,9 +1281,6 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
           bottomOffset={insets.bottom + 12}
         >
           <ProfileHubTitleBar title={currentTitle} onBack={() => setActiveSection(null)} />
-          <Text allowFontScaling={false} style={styles.profileEditSubtitle}>
-            {t("inviteExtra.playerAboutSub")}
-          </Text>
           <TextInput
             value={aboutInput}
             onChangeText={(v) => setAboutInput(v.slice(0, 280))}
@@ -1297,20 +1294,13 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
           <Text allowFontScaling={false} style={styles.aboutCount}>
             {aboutInput.length}/280
           </Text>
-          <TouchableOpacity
-            style={[styles.aboutSaveBtn, aboutSaving && { opacity: 0.6 }]}
+          <GlowButton
+            label={t("common.save")}
+            loading={aboutSaving}
+            variant="accent"
             onPress={() => void savePlayerAbout()}
-            disabled={aboutSaving}
-            accessibilityRole="button"
-          >
-            {aboutSaving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text allowFontScaling={false} style={styles.aboutSaveText}>
-                {t("common.save")}
-              </Text>
-            )}
-          </TouchableOpacity>
+            style={{ marginTop: 16 }}
+          />
         </KeyboardAwareScrollView>
         <MainTabBarChrome activeTab="You" />
       </View>
@@ -2520,6 +2510,13 @@ export function ProfileSettingsScreen(props: { onProfileUpdated?: () => void; on
               icon="document-text-outline"
               onPress={() => setActiveSection("playerAbout")}
               testID={TEST_IDS.settingsSection("playerAbout")}
+            />
+            <ProfileHubRow
+              title={t("inviteExtra.playerMediaTitle")}
+              subtitle={t("inviteExtra.playerMediaSub")}
+              icon="images-outline"
+              onPress={() => navigation.navigate("PlayerProfileMedia")}
+              testID={TEST_IDS.settingsSection("playerMedia")}
             />
             <ProfileHubRow
               title={t("profileHub.bodyMeasurements")}

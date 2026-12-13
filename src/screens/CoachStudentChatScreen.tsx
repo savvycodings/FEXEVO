@@ -25,7 +25,11 @@ import { ThemeContext } from '../context'
 import { vercel as defaultTheme } from '../theme'
 import { Header } from '../components/Header'
 import { MainTabBarChrome } from '../components/MainTabBarChrome'
-import type { MainStackParamList, MyCoachTabStackParamList } from '../navigation/types'
+import type {
+  CoachStudentChatParams,
+  MainStackParamList,
+  MyCoachTabStackParamList,
+} from '../navigation/types'
 import { authClient } from '../lib/auth-client'
 import { getCachedProfile } from '../lib/profile-cache'
 import { useTranslation } from 'react-i18next'
@@ -62,7 +66,9 @@ const NEWVIDEO_ROW_H = 16
 const NEWVIDEO_ROW_W = Math.round((72 / 13) * NEWVIDEO_ROW_H)
 
 type ChatStackNav = NativeStackNavigationProp<MyCoachTabStackParamList>
-type R = RouteProp<MyCoachTabStackParamList, 'CoachStudentChat'>
+type CoachChatRoute = RouteProp<MyCoachTabStackParamList, 'CoachStudentChat'>
+type FriendChatRoute = RouteProp<MainStackParamList, 'FriendChat'>
+type R = CoachChatRoute | FriendChatRoute
 
 function ChatSendIcon({ size = 22, color = SEND_ICON_COLOR }: { size?: number; color?: string }) {
   return (
@@ -164,6 +170,7 @@ export function CoachStudentChatScreen() {
   const insets = useSafeAreaInsets()
   const navigation = useNavigation<ChatStackNav>()
   const route = useRoute<R>()
+  const isFriendChat = route.name === 'FriendChat'
   const {
     peerUserId,
     peerName,
@@ -171,10 +178,15 @@ export function CoachStudentChatScreen() {
     peerImageUri,
     pendingCoachReviewId: initialPendingCoachReviewId,
     peerRole = 'student',
-  } = route.params
+  } = route.params as CoachStudentChatParams & {
+    pendingCoachReviewId?: string | null
+    peerRole?: 'coach' | 'student'
+  }
+
+  const chatApiBase = isFriendChat ? '/friends/chat' : '/profile/coach-student-chat'
 
   /** Student is viewing their coach (peer is a coach), vs. coach viewing a student. */
-  const peerIsCoach = peerRole === 'coach'
+  const peerIsCoach = !isFriendChat && peerRole === 'coach'
   const mainNav = navigation as unknown as NativeStackNavigationProp<MainStackParamList>
 
   const [pendingCoachReviewId, setPendingCoachReviewId] = useState<string | null>(
@@ -185,7 +197,7 @@ export function CoachStudentChatScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (peerIsCoach) return
+      if (isFriendChat || peerIsCoach) return
       let cancelled = false
       void fetchPendingCoachReviewIdForStudent(peerUserId).then((id) => {
         if (!cancelled) setPendingCoachReviewId(id)
@@ -193,10 +205,10 @@ export function CoachStudentChatScreen() {
       return () => {
         cancelled = true
       }
-    }, [peerUserId, peerIsCoach])
+    }, [peerUserId, peerIsCoach, isFriendChat])
   )
 
-  const showNewVideoRow = !!pendingCoachReviewId
+  const showNewVideoRow = !isFriendChat && !!pendingCoachReviewId
 
   const listRef = useRef<FlatList<ChatRow>>(null)
   const [myUserId, setMyUserId] = useState<string | null>(null)
@@ -246,7 +258,7 @@ export function CoachStudentChatScreen() {
     setLoading(true)
     setLoadError(null)
     try {
-      const res = await authClient.$fetch(`/profile/coach-student-chat/${peerUserId}/messages`, {
+      const res = await authClient.$fetch(`${chatApiBase}/${peerUserId}/messages`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
       })
@@ -273,7 +285,7 @@ export function CoachStudentChatScreen() {
     } finally {
       setLoading(false)
     }
-  }, [peerUserId])
+  }, [chatApiBase, peerUserId])
 
   useFocusEffect(
     useCallback(() => {
@@ -381,7 +393,7 @@ export function CoachStudentChatScreen() {
         } as unknown as Blob)
       }
 
-      const res = await authClient.$fetch(`/profile/coach-student-chat/${peerUserId}/media`, {
+      const res = await authClient.$fetch(`${chatApiBase}/${peerUserId}/media`, {
         method: 'POST',
         body: form,
       })
@@ -395,7 +407,7 @@ export function CoachStudentChatScreen() {
       if (!url) throw new Error(t('coachChat.attachFailed'))
       return { url, mediaType }
     },
-    [peerUserId, t]
+    [chatApiBase, peerUserId, t]
   )
 
   const onSend = useCallback(async () => {
@@ -412,7 +424,7 @@ export function CoachStudentChatScreen() {
         mediaType = uploaded.mediaType
       }
 
-      const res = await authClient.$fetch(`/profile/coach-student-chat/${peerUserId}/messages`, {
+      const res = await authClient.$fetch(`${chatApiBase}/${peerUserId}/messages`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -446,11 +458,13 @@ export function CoachStudentChatScreen() {
     } finally {
       setSending(false)
     }
-  }, [draft, pendingAttachment, sending, peerUserId, fetchMessages, uploadPendingMedia, t])
+  }, [chatApiBase, draft, pendingAttachment, sending, peerUserId, fetchMessages, uploadPendingMedia, t])
 
-  const subtitle = peerIsCoach
-    ? t('coachChat.professionalCoach')
-    : peerLocation?.trim() || t('coachChat.student')
+  const subtitle = isFriendChat
+    ? peerLocation?.trim() || t('coachChat.friendPlayer')
+    : peerIsCoach
+      ? t('coachChat.professionalCoach')
+      : peerLocation?.trim() || t('coachChat.student')
 
   const renderItem = useCallback(
     ({ item }: { item: ChatRow }) => {
@@ -523,7 +537,7 @@ export function CoachStudentChatScreen() {
   return (
     <View style={styles.screen}>
       {/* Root-stack entry (e.g. coach profile → message) has no shell Header — render one here. */}
-      {peerIsCoach ? (
+      {peerIsCoach || isFriendChat ? (
         <Header
           onProPress={() => mainNav.navigate('ProSubscription')}
           onSettingsPress={() => mainNav.navigate('ProfileSettings')}
@@ -539,7 +553,13 @@ export function CoachStudentChatScreen() {
           activeOpacity={0.85}
           style={styles.backBtn}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          accessibilityLabel={peerIsCoach ? t('coachChat.backToCoach') : t('coachChat.backToStudents')}
+          accessibilityLabel={
+            isFriendChat
+              ? t('coachChat.backToProfile')
+              : peerIsCoach
+                ? t('coachChat.backToCoach')
+                : t('coachChat.backToStudents')
+          }
         >
           <Ionicons name="chevron-back" size={26} color={MUTED} />
         </TouchableOpacity>
@@ -636,7 +656,7 @@ export function CoachStudentChatScreen() {
       <KeyboardAvoidingView
         style={styles.keyboardWrap}
         behavior="padding"
-        keyboardVerticalOffset={peerIsCoach ? 8 : 0}
+        keyboardVerticalOffset={peerIsCoach || isFriendChat ? 8 : 0}
       >
         {loading ? (
           <ActivityIndicator color="#00BBFF" style={{ marginTop: 32 }} />
@@ -775,7 +795,7 @@ export function CoachStudentChatScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      {peerIsCoach ? <MainTabBarChrome /> : null}
+      {peerIsCoach || isFriendChat ? <MainTabBarChrome /> : null}
 
       <Modal
         visible={presenceOpen}

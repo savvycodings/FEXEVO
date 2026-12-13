@@ -4,6 +4,7 @@ import {
   Technique,
   Profile,
   ProfileSettingsScreen,
+  PlayerProfileMediaScreen,
   AdminHub,
   AdminTrain,
   AdminFalLora,
@@ -796,6 +797,7 @@ function AuthenticatedStack() {
       <Stack.Screen name="CoachWriteReview" component={CoachWriteReviewScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="CoachReviewSubmitted" component={CoachReviewSubmittedScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="CoachStudentChat" component={CoachStudentChatScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="FriendChat" component={CoachStudentChatScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="AdminHub" layout={screenEntranceLayout}>
         {({ navigation }) => (
           <AdminHub
@@ -837,6 +839,11 @@ function AuthenticatedStack() {
           <ProfileSettingsScreen onProfileUpdated={onProfileUpdated} onClose={() => navigation.goBack()} />
         )}
       </Stack.Screen>
+      <Stack.Screen
+        name="PlayerProfileMedia"
+        component={PlayerProfileMediaScreen}
+        layout={screenEntranceLayout}
+      />
       <Stack.Screen name="ProSubscription" layout={screenEntranceLayout}>
         {({ navigation }) => <ProScreen onClose={() => navigation.goBack()} />}
       </Stack.Screen>

@@ -64,6 +64,13 @@ export type YouTabStackParamList = {
 };
 
 /** My Coach tab: list + per-student chat (keeps bottom tab bar visible on chat). */
+export type FriendChatParams = {
+  peerUserId: string;
+  peerName: string;
+  peerLocation?: string;
+  peerImageUri?: string | null;
+};
+
 export type CoachStudentChatParams = {
   peerUserId: string;
   peerName: string;
@@ -205,12 +212,16 @@ export type MainStackParamList = {
   };
   /** Student ↔ coach private chat (opened from the coach page's Message badge). */
   CoachStudentChat: CoachStudentChatParams;
+  /** Accepted friends only (opened from a player's public profile). */
+  FriendChat: FriendChatParams;
   AdminHub: undefined;
   AdminTrain: undefined;
   AdminFalLora: undefined;
   AdminAccuracy: undefined;
   AdminRetrievalBench: undefined;
   ProfileSettings: undefined;
+  /** Player settings → Photos & Videos gallery manager. */
+  PlayerProfileMedia: undefined;
   ProSubscription: undefined;
   Notifications: undefined;
   /** Coach: search users, add coach_student or club_member (see server schema). */
