@@ -5,6 +5,8 @@ import type { RigCalibration } from './smart3dRigCalib'
 
 const JOINTS = [
   'NOSE',
+  'LEFT_EAR',
+  'RIGHT_EAR',
   'LEFT_SHOULDER',
   'RIGHT_SHOULDER',
   'LEFT_ELBOW',
@@ -139,7 +141,12 @@ function gatherImage(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
     // Image XY = silhouette. Stronger MP image-z as a monocular depth prior (kitchen-sink):
     // foreshortened knees often carry useful relative Z even when XY looks "short".
     const zBoost = name.includes('KNEE') || name.includes('ANKLE') || name.includes('HIP') ? 0.85 : 0.55
-    pts.set(name, new THREE.Vector3(-(p.x - 0.5) * 1.4, -(p.y - 0.55) * 2.0, (p.z ?? 0) * zBoost))
+    // A clip without world data carries its own measured aspect + depth gain (image_calib), so
+    // legs/arms are not squashed or over-deepened by a one-size-fits-all guess.
+    const cal = row.image_calib
+    const xScale = cal ? 2.0 * cal.aspect : 1.4
+    const zScale = cal ? xScale * cal.zGain : zBoost
+    pts.set(name, new THREE.Vector3(-(p.x - 0.5) * xScale, -(p.y - 0.55) * 2.0, (p.z ?? 0) * zScale))
   }
   if (pts.has('LEFT_HIP') && pts.has('RIGHT_HIP') && pts.has('LEFT_SHOULDER') && pts.has('RIGHT_SHOULDER')) {
     return pts
@@ -467,7 +474,8 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     name: string,
     depthFromWorld: number,
     upFromWorld: number,
-    priorWeight: number
+    priorWeight: number,
+    lateralFromWorld = 0
   ): boolean => {
     const w = world.joints.get(name)
     const imgJ = image.joints.get(name)
@@ -478,7 +486,9 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
 
     const imgOff = tmp2.copy(imgJ).sub(imgBasis.mid)
     const mapOff = mapped.clone().sub(imgBasis.mid)
-    const lx = imgOff.dot(imgBasis.right)
+    const lx =
+      imgOff.dot(imgBasis.right) * (1 - lateralFromWorld) +
+      mapOff.dot(imgBasis.right) * lateralFromWorld
     const ly =
       imgOff.dot(imgBasis.up) * (1 - upFromWorld) + mapOff.dot(imgBasis.up) * upFromWorld
     let lz =
@@ -499,21 +509,95 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     return true
   }
 
+  // Legs: hips anchor the pelvis (image + world mix); knees/ankles/feet are chained from
+  // the hips along the metric *world* segment offsets. Mixing noisy image depth into the
+  // knees straightened or snapped them (knee angles were off by 20-90° vs the video).
   let legsTaken = 0
   const DEPTH_FROM_WORLD = 0.88
   const UP_FROM_WORLD = 0.55
-  for (const name of WORLD_LEG_JOINTS) {
+  for (const name of ['LEFT_HIP', 'RIGHT_HIP'] as const) {
     if (fuseLimbJoint(name, DEPTH_FROM_WORLD, UP_FROM_WORLD, 0.12)) legsTaken++
   }
-  if (legsTaken < 4) return image
+  if (legsTaken < 2) return image
+  // Directions from the world joints, lengths from the character: the rig's thigh/shin
+  // lengths are used so the feet really reach the floor under the pelvis for any crouch.
+  const chainWorld = (fromName: string, toName: string, rigLen?: number, lenRef?: number): number | null => {
+    const base = joints.get(fromName)
+    const wFrom = world.joints.get(fromName)
+    const wTo = world.joints.get(toName)
+    if (!base || !wFrom || !wTo) return null
+    const off = mapOffsetBetweenBases(tmp.copy(wTo).sub(wFrom), wrBasis, imgBasis, new THREE.Vector3(), true)
+    const len = off.length()
+    let k = 1
+    if (rigLen && rigLen > 1e-4 && len > 1e-5) k = rigLen / len
+    else if (lenRef != null) k = lenRef
+    joints.set(toName, base.clone().addScaledVector(off, k))
+    return k
+  }
+  const thighLen = options.calib?.thighLen
+  const shinLen = options.calib?.shinLen
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    if (chainWorld(`${side}_HIP`, `${side}_KNEE`, thighLen) != null) legsTaken++
+    const kShin = chainWorld(`${side}_KNEE`, `${side}_ANKLE`, shinLen)
+    if (kShin != null) legsTaken++
+    const kFoot = kShin == null ? undefined : Math.max(0.6, Math.min(1.6, kShin))
+    chainWorld(`${side}_ANKLE`, `${side}_HEEL`, undefined, kFoot)
+    chainWorld(`${side}_ANKLE`, `${side}_FOOT_INDEX`, undefined, kFoot)
+  }
+  if (legsTaken < 6) return image
 
   // Arms: same recipe; slightly softer on shoulders (torso anchors), stronger on elbow/wrist reach.
   let armsTaken = 0
   for (const name of WORLD_ARM_JOINTS) {
     const isShoulder = name.endsWith('_SHOULDER')
-    const depthW = isShoulder ? 0.72 : 0.85
-    const upW = isShoulder ? 0.45 : 0.5
-    if (fuseLimbJoint(name, depthW, upW, 0.1)) armsTaken++
+    // Shoulders anchor the torso (image silhouette). Elbows/wrists come from the metric
+    // world joints entirely: image x/y are perspective + aspect distorted and image z is
+    // noisy, so mixing them bent forearms ~30-60° away from the real arm direction.
+    if (isShoulder && fuseLimbJoint(name, 0.72, 0.45, 0.1)) armsTaken++
+  }
+  // Chain elbow/wrist from the fused shoulder along the *world* segment directions so the
+  // arm keeps its real shape (offsets, not absolute positions, so shoulder blending can't
+  // shear the limb).
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    const sh = joints.get(`${side}_SHOULDER`)
+    const wS = world.joints.get(`${side}_SHOULDER`)
+    const wE = world.joints.get(`${side}_ELBOW`)
+    const wW = world.joints.get(`${side}_WRIST`)
+    if (!sh || !wS || !wE) continue
+    const elbow = sh
+      .clone()
+      .add(mapOffsetBetweenBases(tmp.copy(wE).sub(wS), wrBasis, imgBasis, new THREE.Vector3(), true))
+    joints.set(`${side}_ELBOW`, elbow)
+    armsTaken++
+    if (wW) {
+      const wrist = elbow
+        .clone()
+        .add(mapOffsetBetweenBases(tmp.copy(wW).sub(wE), wrBasis, imgBasis, new THREE.Vector3(), true))
+      joints.set(`${side}_WRIST`, wrist)
+      armsTaken++
+    }
+  }
+  // Head (nose + ears): offsets from the shoulder midpoint along the world head offsets so the
+  // head's turn / nod / tilt come from metric depth, not the noisy image z.
+  {
+    const wShL = world.joints.get('LEFT_SHOULDER')
+    const wShR = world.joints.get('RIGHT_SHOULDER')
+    const iShL = joints.get('LEFT_SHOULDER')
+    const iShR = joints.get('RIGHT_SHOULDER')
+    if (wShL && wShR && iShL && iShR) {
+      const wMid = wShL.clone().add(wShR).multiplyScalar(0.5)
+      const iMid = iShL.clone().add(iShR).multiplyScalar(0.5)
+      for (const name of ['NOSE', 'LEFT_EAR', 'RIGHT_EAR'] as const) {
+        const wp = world.joints.get(name)
+        if (!wp) continue
+        joints.set(
+          name,
+          iMid
+            .clone()
+            .add(mapOffsetBetweenBases(tmp.copy(wp).sub(wMid), wrBasis, imgBasis, new THREE.Vector3(), true))
+        )
+      }
+    }
   }
   // If world arms missing, fall back to image arms so we still have a stick.
   if (armsTaken < 4) {
@@ -529,7 +613,9 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   const kR = joints.get('RIGHT_KNEE')
   if (kL && kR && imgKneeFwd != null) {
     const mappedKneeFwd = kL.clone().add(kR).multiplyScalar(0.5).sub(imgBasis.mid).dot(imgBasis.fwd)
-    if (mappedKneeFwd * imgKneeFwd < 0) {
+    // Only trust the (noisy) image depth when both agree decisively — per-frame flips made legs snap.
+    const decisive = 0.1 * (options.calib?.thighLen ?? (options.figureH ?? 1) * 0.42)
+    if (mappedKneeFwd * imgKneeFwd < 0 && Math.abs(mappedKneeFwd) > decisive && Math.abs(imgKneeFwd) > decisive) {
       for (const name of WORLD_LEG_JOINTS) {
         const p = joints.get(name)
         if (!p) continue
@@ -545,111 +631,20 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
 
-  // Soft sole plant first — ankle Y becomes the floor reference for de-sit.
-  const targetSoleY = options.calib?.soleY ?? 0
-  let floorY = Infinity
-  for (const name of FOOT_JOINTS) {
-    const p = joints.get(name)
-    if (p) floorY = Math.min(floorY, p.y)
-  }
-  const anL = joints.get('LEFT_ANKLE')
-  const anR = joints.get('RIGHT_ANKLE')
-  if (!Number.isFinite(floorY) && anL && anR) floorY = 0.5 * (anL.y + anR.y)
-  if (Number.isFinite(floorY)) {
-    const lift = targetSoleY - floorY
-    const capped = Math.max(-0.02, Math.min(0.04, lift))
-    if (Math.abs(capped) > 1e-5) {
-      for (const name of WORLD_LEG_JOINTS) {
-        const p = joints.get(name)
-        if (p) p.y += capped
-      }
-    }
-  }
-
-  // De-sit: raise hips toward world-mapped hip height (depth-true crouch).
+  // Plant: lowest foot marker on the sole, shifting the WHOLE body (legs keep their true
+  // bend; hips drop exactly as far as the crouch is deep).
   {
-    const hL = joints.get('LEFT_HIP')
-    const hR = joints.get('RIGHT_HIP')
-    const wL = world.joints.get('LEFT_HIP')
-    const wR = world.joints.get('RIGHT_HIP')
-    const iL = image.joints.get('LEFT_HIP')
-    const iR = image.joints.get('RIGHT_HIP')
-    if (hL && hR && wL && wR && iL && iR && anL && anR) {
-      const ankleY = 0.5 * (anL.y + anR.y)
-      const imgHipY = 0.5 * (iL.y + iR.y)
-      const wrMid = wrBasis.mid
-      const mapHipY = (wPt: THREE.Vector3) => {
-        const rel = tmp.copy(wPt).sub(wrMid)
-        const m = mapOffsetBetweenBases(rel, wrBasis, imgBasis, new THREE.Vector3(), true)
-        return m.y + imgBasis.mid.y
-      }
-      const wrHipY = 0.5 * (mapHipY(wL) + mapHipY(wR))
-      const figureH = options.figureH ?? 1
-      const minCrouchHipY = ankleY + figureH * 0.45
-      const targetHipY = Math.max(minCrouchHipY, imgHipY * 0.25 + wrHipY * 0.75)
-      const curHipY = 0.5 * (hL.y + hR.y)
-      const dy = (targetHipY - curHipY) * 0.9
-      if (Math.abs(dy) > 1e-4) {
-        for (const [name, p] of joints) {
-          if (name.includes('ANKLE') || name.includes('HEEL') || name.includes('FOOT')) continue
-          if (name.includes('KNEE')) {
-            p.y += dy * 0.4
-            continue
-          }
-          p.y += dy
-        }
-      }
+    let floorY = Infinity
+    for (const name of FOOT_JOINTS) {
+      const p = joints.get(name)
+      if (p) floorY = Math.min(floorY, p.y)
+    }
+    if (Number.isFinite(floorY)) {
+      const targetSoleY = options.calib?.soleY ?? 0
+      const lift = targetSoleY - floorY
+      if (Math.abs(lift) > 1e-5) for (const p of joints.values()) p.y += lift
     }
   }
-
-  // Bone-length restore: foreshortened image thighs/shins collapse; push child to calib length
-  // preferring depth (fwd) so knees go *back* instead of sitting forward.
-  {
-    const thighLen = options.calib?.thighLen ?? (options.figureH ?? 1) * 0.42
-    const shinLen = options.calib?.shinLen ?? (options.figureH ?? 1) * 0.4
-    for (const side of ['LEFT', 'RIGHT'] as const) {
-      const hip = joints.get(`${side}_HIP`)
-      const knee = joints.get(`${side}_KNEE`)
-      const ankle = joints.get(`${side}_ANKLE`)
-      if (hip && knee) {
-        restoreSegmentLength(hip, knee, thighLen, imgBasis.fwd, imgBasis.up)
-      }
-      if (knee && ankle) {
-        restoreSegmentLength(knee, ankle, shinLen, imgBasis.fwd, imgBasis.up)
-      }
-    }
-  }
-
-  // Clamp thighs: block near-horizontal chair fold after length restore.
-  for (const side of ['LEFT', 'RIGHT'] as const) {
-    const hip = joints.get(`${side}_HIP`)
-    const knee = joints.get(`${side}_KNEE`)
-    const ankle = joints.get(`${side}_ANKLE`)
-    if (!hip || !knee) continue
-    const dx = knee.x - hip.x
-    const dy = knee.y - hip.y
-    const dz = knee.z - hip.z
-    const down = Math.max(0.02, -dy)
-    const horiz = Math.hypot(dx, dz)
-    if (horiz > down * 0.5) {
-      const s = (down * 0.5) / horiz
-      knee.x = hip.x + dx * s
-      knee.z = hip.z + dz * s
-    }
-    if (ankle) {
-      const adx = ankle.x - knee.x
-      const ady = ankle.y - knee.y
-      const adz = ankle.z - knee.z
-      const aDown = Math.max(0.02, -ady)
-      const aHoriz = Math.hypot(adx, adz)
-      if (aHoriz > aDown * 0.65) {
-        const s = (aDown * 0.65) / aHoriz
-        ankle.x = knee.x + adx * s
-        ankle.z = knee.z + adz * s
-      }
-    }
-  }
-
   // Arm bone-length restore: foreshortened image upper-arm/forearm → calib lengths.
   // Hint from world-mapped joints (same flipFwd basis) so collapsed elbows regain reach depth.
   {
@@ -667,7 +662,11 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
       const elbow = joints.get(`${side}_ELBOW`)
       const wrist = joints.get(`${side}_WRIST`)
       if (shoulder && elbow) {
+        const before = elbow.clone()
         restoreSegmentLengthReach(shoulder, elbow, upperLen, worldHint(`${side}_ELBOW`))
+        // Carry the forearm with the elbow — otherwise stretching the upper arm swings
+        // the wrist's direction around the new elbow.
+        if (wrist) wrist.add(elbow.clone().sub(before))
       }
       if (elbow && wrist) {
         restoreSegmentLengthReach(elbow, wrist, foreLen, worldHint(`${side}_WRIST`))
@@ -696,7 +695,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   const oL = joints.get('LEFT_HIP')
   const oR = joints.get('RIGHT_HIP')
   const hipHeight =
-    oL && oR ? 0.5 * (oL.y + oR.y) - targetSoleY : image.hipHeight
+    oL && oR ? 0.5 * (oL.y + oR.y) - (options.calib?.soleY ?? 0) : image.hipHeight
 
   return {
     joints,

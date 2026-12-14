@@ -794,13 +794,61 @@ export function indexSkeleton(root: THREE.Object3D): {
     })
   }
 
+  root.updateMatrixWorld(true)
+  const wPos = (n: string): THREE.Vector3 | null => {
+    const b = bonesByName.get(n)
+    return b ? b.getWorldPosition(new THREE.Vector3()) : null
+  }
+  const wQInv = new THREE.Quaternion()
+  /** World-space vector → the bone's own bind-local frame (what restDirs stores). */
+  const toLocal = (bone: THREE.Bone, v: THREE.Vector3) => {
+    bone.getWorldQuaternion(wQInv).invert()
+    return v.clone().applyQuaternion(wQInv)
+  }
+  /** Anatomical hip-mid → shoulder-mid axis at bind (spine/chest aim reference). */
+  const hipMid = (() => {
+    const a = wPos('LeftUpperLeg')
+    const b = wPos('RightUpperLeg')
+    return a && b ? a.clone().add(b).multiplyScalar(0.5) : null
+  })()
+  const shoulderMid = (() => {
+    const a = wPos('LeftUpperArm')
+    const b = wPos('RightUpperArm')
+    return a && b ? a.clone().add(b).multiplyScalar(0.5) : null
+  })()
+
   for (const [name, bone] of bonesByName) {
     if (!bindPos.has(name)) bindPos.set(name, bone.position.clone())
     let dir: THREE.Vector3 | null = null
-    for (const child of bone.children) {
-      if ((child as THREE.Bone).isBone || child.name) {
-        dir = child.position.clone()
-        if (dir.lengthSq() > 1e-8) break
+
+    // 1) Rigs with many helper bones (twist / share / finger / racket) can't rely on
+    //    "first child": pick the intended anatomical target explicitly.
+    const me = bone.getWorldPosition(new THREE.Vector3())
+    if ((name === 'Spine' || name === 'Chest') && hipMid && shoulderMid) {
+      dir = toLocal(bone, shoulderMid.clone().sub(hipMid))
+    } else if (name in REST_TARGET) {
+      const target = REST_TARGET[name]!
+      const tp = target ? wPos(target) : null
+      if (tp) dir = toLocal(bone, tp.clone().sub(me))
+      else if (!target) {
+        // Aim along the incoming segment (parent → bone), i.e. extend the limb.
+        const parent = bone.parent as THREE.Bone | null
+        if (parent?.isBone) {
+          dir = toLocal(bone, me.clone().sub(parent.getWorldPosition(new THREE.Vector3())))
+        }
+      }
+    }
+
+    // 2) Generic fallback: first real bone child with length (never racket / mesh nodes).
+    if (!dir || dir.lengthSq() < 1e-10) {
+      dir = null
+      for (const child of bone.children) {
+        if (!(child as THREE.Bone).isBone) continue
+        const d = child.position.clone()
+        if (d.lengthSq() > 1e-8) {
+          dir = d
+          break
+        }
       }
     }
     if (!dir || dir.lengthSq() < 1e-8) {
@@ -813,4 +861,30 @@ export function indexSkeleton(root: THREE.Object3D): {
   }
 
   return { bonesByName, bind, bindPos, restDirs, skinnedMeshes }
+}
+
+/**
+ * Intended rest-axis target per driven bone. `null` = extend the incoming segment.
+ * CC-style rigs hang twist/share/finger/racket nodes off the same bones, so the old
+ * "first child" rule pointed hands at the pinky and the chest at the neck offset.
+ */
+const REST_TARGET: Record<string, string | null> = {
+  Hips: 'Spine',
+  Spine1: 'Chest',
+  Neck: 'Head',
+  Head: null,
+  LeftShoulder: 'LeftUpperArm',
+  RightShoulder: 'RightUpperArm',
+  LeftUpperArm: 'LeftLowerArm',
+  RightUpperArm: 'RightLowerArm',
+  LeftLowerArm: 'LeftHand',
+  RightLowerArm: 'RightHand',
+  LeftHand: null,
+  RightHand: null,
+  LeftUpperLeg: 'LeftLowerLeg',
+  RightUpperLeg: 'RightLowerLeg',
+  LeftLowerLeg: 'LeftFoot',
+  RightLowerLeg: 'RightFoot',
+  LeftFoot: 'LeftToeBase',
+  RightFoot: 'RightToeBase',
 }
