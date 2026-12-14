@@ -1263,9 +1263,9 @@ export function Smart3DView({
   const preparing = solo && !reveal && !proMissing && !clipBroken
   const lit = selected ? partKeypoints(selected, contactJoints?.side ?? strikingSide) : []
   // Prefer per-frame orbit pose. Do not fall back to the contact still while the orbit plays —
-  // that pinned dots to impact pose while the camera turned.
+  // that pinned dots to impact pose while the camera turned (still crop ≠ orbit pixels).
   const stillKeys = layer === 'pro' ? hologram.proKeypoints : hologram.keypoints
-  // Overlay is holographics only — no MediaPipe joint dots.
+  // Overlay is holographics only — no MediaPipe joint dots. Player + Ideal Form both use orbit MP.
   const markerKeys =
     layer === 'overlay'
       ? null

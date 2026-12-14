@@ -21,7 +21,10 @@ function filmedMediaHost(): string {
     .replace(/\/+$/, '')
   if (explicit) return explicit
   const api = apiHost()
-  if (/ngrok/i.test(api)) return 'https://bexevo-production.up.railway.app'
+  // Local-auth ngrok laptop has no pro-library volume; Ideal Form / train clips live on
+  // Kyle's API host (Railway production often 404s these paths). Override with
+  // EXPO_PUBLIC_TRAIN_MEDIA_URL when needed.
+  if (/ngrok/i.test(api)) return 'https://xevo-api-kyle.ngrok-free.dev'
   return api
 }
 
