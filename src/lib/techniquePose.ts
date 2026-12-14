@@ -36,6 +36,12 @@ export type PoseFrameRow = {
    * Used by Smart 3D hybrid fuse when present; safe to omit on older analyses.
    */
   depth_prior?: Record<string, DepthPriorPoint> | null
+  /**
+   * Clip-level calibration of the image landmarks, measured from the clip itself when it has
+   * no world data (see smart3dPoseRefine): `aspect` = frame width ÷ height, `zGain` = how much
+   * of the tracker's image-z is real depth. Absent = use the generic defaults.
+   */
+  image_calib?: { aspect: number; zGain: number } | null
   racket_bbox?: [number, number, number, number] | null
   racket_conf?: number | null
   racket_hand?: 'left' | 'right' | null

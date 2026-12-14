@@ -1,16 +1,20 @@
 /**
  * Smart 3D rig asset slots.
  *
- * Ideal Form → legacy v13 (silver material path unchanged).
- * Your Shot  → Azure Champion skins with the same bone names; left/right
- *              GLBs already parent AXEVO_Racket under the striking hand.
+ * Ideal Form → AXEVO Odin (Attached Ears): full-detail CC rig, converted once so
+ *              its 22 driven bones use the same names / identity bind axes as v13
+ *              (all other CC bones — fingers, twists, face — ride along unchanged).
+ *              Previous figure: player-rigged-v13.glb (kept in assets for rollback).
+ * Your Shot  → AXEVO Silver (Open Hands), same one-time bone conversion as Ideal Form.
+ *              Left/right GLBs parent AXEVO_Racket (carried over from the Azure Champion
+ *              racket) under the striking hand. Previous: azure-champion-*.glb (kept for rollback).
  */
 
 /** Ideal Form figure — do not swap for Champion skins. */
-export const RIGGED_IDEAL = require('../../../assets/smart3d/models/player-rigged-v13.glb') as number
+export const RIGGED_IDEAL = require('../../../assets/smart3d/models/ideal-odin.glb') as number
 
-const RIGGED_LEFT = require('../../../assets/smart3d/models/azure-champion-left.glb') as number
-const RIGGED_RIGHT = require('../../../assets/smart3d/models/azure-champion-right.glb') as number
+const RIGGED_LEFT = require('../../../assets/smart3d/models/your-shot-silver-left.glb') as number
+const RIGGED_RIGHT = require('../../../assets/smart3d/models/your-shot-silver-right.glb') as number
 
 export type RigHand = 'left' | 'right'
 

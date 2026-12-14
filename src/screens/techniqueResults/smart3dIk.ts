@@ -239,6 +239,441 @@ function plantFeetToGround(
   return true
 }
 
+// ───────────────────────────── anatomical leg solver ─────────────────────────────
+
+const D2R = Math.PI / 180
+const NOSE_EAR_PITCH = 20 * D2R
+/** Hip: flexion forward / extension back, abduction out / adduction across (pelvis frame). */
+const HIP_FLEX_MIN = -28 * D2R
+const HIP_FLEX_MAX = 125 * D2R
+const HIP_ABD_MIN = -24 * D2R
+const HIP_ABD_MAX = 46 * D2R
+/** Knee only flexes: tiny hyperextension tolerance, deep flexion for squats / lunges. */
+const KNEE_FLEX_SLACK = -4 * D2R
+const KNEE_FLEX_MAX = 152 * D2R
+/** Ankle (relative to the shin): dorsiflexion (−) / plantarflexion (+), toe-in/out, inversion. */
+const ANKLE_PITCH_MIN = -32 * D2R
+const ANKLE_PITCH_MAX = 52 * D2R
+const ANKLE_YAW_LIM = 28 * D2R
+const ANKLE_ROLL_LIM = 10 * D2R
+
+const _v1 = new THREE.Vector3()
+const _v2 = new THREE.Vector3()
+const _v3 = new THREE.Vector3()
+const _q1 = new THREE.Quaternion()
+const _q2 = new THREE.Quaternion()
+const _hipsQ = new THREE.Quaternion()
+const _hipsInv = new THREE.Quaternion()
+const _eul = new THREE.Euler()
+const _m4 = new THREE.Matrix4()
+
+function signedAngleAbout(from: THREE.Vector3, to: THREE.Vector3, axis: THREE.Vector3): number {
+  _v3.crossVectors(from, to)
+  return Math.atan2(_v3.dot(axis), from.dot(to))
+}
+
+function basisQuat(fwd: THREE.Vector3, up: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+  const z = fwd.clone().normalize()
+  let x = new THREE.Vector3().crossVectors(up, z)
+  if (x.lengthSq() < 1e-8) x = new THREE.Vector3(1, 0, 0)
+  x.normalize()
+  const y = new THREE.Vector3().crossVectors(z, x).normalize()
+  _m4.makeBasis(x, y, z)
+  return out.setFromRotationMatrix(_m4)
+}
+
+type LegBones = {
+  side: 'LEFT' | 'RIGHT'
+  upper: string
+  lower: string
+  foot: string
+}
+
+/**
+ * One human leg: hip limits → thigh aim → thigh roll into the knee's bend plane →
+ * pure-hinge knee → level / dorsi-plantar ankle. Keeps knees from folding sideways or
+ * backwards and keeps shoes flat on the floor like a person standing.
+ */
+function solveLeg(
+  leg: LegBones,
+  bonesByName: Map<string, THREE.Bone>,
+  restDirs: Map<string, THREE.Vector3>,
+  bind: Map<string, THREE.Quaternion>,
+  bindPos: Map<string, THREE.Vector3> | undefined,
+  pose: AlignedPose,
+  calib: RigCalibration,
+  space: THREE.Object3D | null
+): number {
+  const upper = bonesByName.get(leg.upper)
+  const lower = bonesByName.get(leg.lower)
+  const foot = bonesByName.get(leg.foot)
+  const hips = bonesByName.get('Hips')
+  const bindU = bind.get(leg.upper)
+  const bindL = bind.get(leg.lower)
+  const bindF = bind.get(leg.foot)
+  const restU = restDirs.get(leg.upper)
+  const restL = restDirs.get(leg.lower)
+  const hip = pose.joints.get(`${leg.side}_HIP`)
+  const knee = pose.joints.get(`${leg.side}_KNEE`)
+  const ankle = pose.joints.get(`${leg.side}_ANKLE`)
+  if (!upper || !lower || !hips || !bindU || !bindL || !restU || !restL || !hip || !knee) return 0
+
+  const side = leg.side === 'LEFT' ? 1 : -1
+  let aimed = 0
+
+  // ── hip: clamp the thigh direction to a human range in the pelvis frame ──
+  hips.updateWorldMatrix(true, false)
+  hips.getWorldQuaternion(_hipsQ)
+  _hipsInv.copy(_hipsQ).invert()
+  stickWorld(hip, space, _worldA)
+  stickWorld(knee, space, _worldB)
+  const thighTarget = _worldB.clone().sub(_worldA)
+  if (thighTarget.lengthSq() < 1e-10) return 0
+  thighTarget.normalize()
+  const tl = thighTarget.clone().applyQuaternion(_hipsInv)
+  const flex = THREE.MathUtils.clamp(Math.atan2(tl.z, -tl.y), HIP_FLEX_MIN, HIP_FLEX_MAX)
+  const abd = THREE.MathUtils.clamp(
+    Math.asin(THREE.MathUtils.clamp(side * tl.x, -1, 1)),
+    HIP_ABD_MIN,
+    HIP_ABD_MAX
+  )
+  tl.set(side * Math.sin(abd), -Math.cos(abd) * Math.cos(flex), Math.cos(abd) * Math.sin(flex))
+  const thighDir = tl.applyQuaternion(_hipsQ).normalize().clone()
+  setBoneWorldAim(upper, bindU, restU, thighDir, 1)
+  aimed++
+  upper.updateWorldMatrix(true, true)
+
+  // ── knee: roll the thigh so its hinge axis is the real bend-plane normal ──
+  let shinDir: THREE.Vector3 | null = null
+  if (ankle) {
+    stickWorld(knee, space, _worldA)
+    stickWorld(ankle, space, _worldB)
+    const s = _worldB.clone().sub(_worldA)
+    if (s.lengthSq() > 1e-10) shinDir = s.normalize().clone()
+  }
+
+  const kneeBind = Math.atan2(_v1.crossVectors(restU, restL).x, restU.dot(restL)) // rig's own "straight"
+  let hinge = new THREE.Vector3(1, 0, 0)
+  if (shinDir) {
+    upper.getWorldQuaternion(_q1)
+    const axisNow = restU.clone().applyQuaternion(_q1).normalize()
+    const bend = axisNow.angleTo(shinDir)
+    const planeN = new THREE.Vector3().crossVectors(axisNow, shinDir)
+    const h = new THREE.Vector3(1, 0, 0).applyQuaternion(_q1)
+    h.addScaledVector(axisNow, -h.dot(axisNow)).normalize()
+    if (planeN.lengthSq() > 1e-8) {
+      planeN.normalize()
+      if (planeN.dot(h) < 0) planeN.negate() // hyperextension: keep the same hinge sign
+      const w = THREE.MathUtils.smoothstep(bend, 7 * D2R, 28 * D2R)
+      const roll = THREE.MathUtils.clamp(signedAngleAbout(h, planeN, axisNow), -50 * D2R, 50 * D2R) * w
+      if (Math.abs(roll) > 1e-4) {
+        _q2.setFromAxisAngle(axisNow, roll)
+        const aimedW = _q2.clone().multiply(_q1)
+        const parent = upper.parent as THREE.Object3D | null
+        if (parent) parent.getWorldQuaternion(_parentQ)
+        else _parentQ.identity()
+        upper.quaternion.copy(_parentQ.clone().invert().multiply(aimedW))
+        upper.updateMatrix()
+        upper.updateWorldMatrix(true, true)
+      }
+    }
+    upper.getWorldQuaternion(_q1)
+    const axis2 = restU.clone().applyQuaternion(_q1).normalize()
+    hinge = new THREE.Vector3(1, 0, 0).applyQuaternion(_q1)
+    hinge.addScaledVector(axis2, -hinge.dot(axis2)).normalize()
+
+    // pure hinge: shin stays in the plane ⟂ hinge, flexion only
+    const sp = shinDir.clone().addScaledVector(hinge, -shinDir.dot(hinge))
+    if (sp.lengthSq() < 1e-8) sp.copy(axis2)
+    sp.normalize()
+    let kappa = signedAngleAbout(axis2, sp, hinge)
+    kappa = THREE.MathUtils.clamp(kappa, kneeBind + KNEE_FLEX_SLACK, KNEE_FLEX_MAX)
+    const shinAim = axis2.clone().applyAxisAngle(hinge, kappa)
+    setBoneWorldAim(lower, bindL, restL, shinAim, 1)
+    aimed++
+    lower.updateWorldMatrix(true, true)
+  }
+
+  // ── ankle: shoe level when planted, follows the toe when lifted, human limits ──
+  if (foot && bindF) {
+    const posF = bindPos?.get(leg.foot)
+    foot.quaternion.copy(bindF)
+    if (posF) foot.position.copy(posF)
+    foot.updateMatrix()
+    foot.updateWorldMatrix(true, false)
+    aimed++
+
+    const heel = pose.joints.get(`${leg.side}_HEEL`)
+    const toe = pose.joints.get(`${leg.side}_FOOT_INDEX`)
+    const restF = restDirs.get(leg.foot)
+    if (ankle && heel && toe && restF) {
+      const mp = toe.clone().sub(heel)
+      stickWorld(toe, space, _worldA)
+      stickWorld(heel, space, _worldB)
+      mp.copy(_worldA).sub(_worldB)
+      if (mp.lengthSq() > 1e-8) {
+        mp.normalize()
+        const flat = _v1.set(mp.x, 0, mp.z)
+        if (flat.lengthSq() < 1e-6) {
+          flat.set(0, 0, 1).applyQuaternion(_hipsQ)
+          flat.y = 0
+        }
+        flat.normalize()
+        const elev = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(mp.y, -1, 1)), -50 * D2R, 50 * D2R)
+        const mpC = new THREE.Vector3(flat.x * Math.cos(elev), Math.sin(elev), flat.z * Math.cos(elev))
+        // Planted ⇢ flat; lifted ⇢ follow the tracked toe.
+        const lift = ankle.y - (calib.footY + (calib.soleY ?? 0))
+        const plant =
+          1 - THREE.MathUtils.smoothstep(lift, 0.06 * calib.shinLen, 0.34 * calib.shinLen)
+        const fDir = mpC.lerp(flat.clone(), plant).normalize()
+
+        const fwdLocal = new THREE.Vector3(restF.x, 0, restF.z)
+        if (fwdLocal.lengthSq() < 1e-8) fwdLocal.set(0, 0, 1)
+        fwdLocal.normalize()
+        const up = new THREE.Vector3(0, 1, 0)
+        const qLocal = basisQuat(fwdLocal, up, new THREE.Quaternion())
+        const qWorld = basisQuat(fDir, up, new THREE.Quaternion())
+        const desired = qWorld.multiply(qLocal.invert())
+
+        lower.getWorldQuaternion(_q1)
+        const rel = _q1.clone().invert().multiply(desired) // desired foot, in shin frame
+        const dev = rel.multiply(bindF.clone().invert()) // deviation from rig bind
+        _eul.setFromQuaternion(dev, 'YXZ')
+        _eul.x = THREE.MathUtils.clamp(_eul.x, ANKLE_PITCH_MIN, ANKLE_PITCH_MAX)
+        _eul.y = THREE.MathUtils.clamp(_eul.y, -ANKLE_YAW_LIM, ANKLE_YAW_LIM)
+        _eul.z = THREE.MathUtils.clamp(_eul.z, -ANKLE_ROLL_LIM, ANKLE_ROLL_LIM)
+        const clamped = new THREE.Quaternion().setFromEuler(_eul).multiply(bindF)
+        foot.quaternion.copy(bindF).slerp(clamped, 0.88)
+        foot.updateMatrix()
+        foot.updateWorldMatrix(true, false)
+      }
+    }
+  }
+  return aimed
+}
+
+/** Half-angle corrective bones (CC share bones) so knees / elbows keep their volume. */
+function driveShareBone(
+  bonesByName: Map<string, THREE.Bone>,
+  shareName: string,
+  parentBoneName: string,
+  childBoneName: string,
+  bind: Map<string, THREE.Quaternion>
+): boolean {
+  const share = bonesByName.get(shareName)
+  const a = bonesByName.get(parentBoneName)
+  const b = bonesByName.get(childBoneName)
+  const bq = bind.get(shareName)
+  if (!share || !a || !b || !bq) return false
+  b.updateWorldMatrix(true, false)
+  a.getWorldQuaternion(_q1)
+  b.getWorldQuaternion(_q2)
+  const mid = _q1.clone().slerp(_q2, 0.5)
+  _q2.invert() // child (share parent) world → local
+  share.quaternion.copy(_q2.multiply(mid))
+  // keep any authored bind offset on top
+  share.quaternion.multiply(bq)
+  share.updateMatrix()
+  share.updateWorldMatrix(false, false)
+  return true
+}
+
+/**
+ * Let the pelvis take a share of the torso lean so crouches / lunges bend through hips
+ * and spine together instead of folding the lower back.
+ */
+function tiltPelvisWithTorso(
+  bonesByName: Map<string, THREE.Bone>,
+  pose: AlignedPose,
+  space: THREE.Object3D | null,
+  share: number
+): boolean {
+  const hips = bonesByName.get('Hips')
+  const h = mid(pose, 'LEFT_HIP', 'RIGHT_HIP')
+  const s = mid(pose, 'LEFT_SHOULDER', 'RIGHT_SHOULDER')
+  if (!hips || !h || !s) return false
+  stickWorld(h, space, _worldA)
+  stickWorld(s, space, _worldB)
+  const dir = _worldB.sub(_worldA)
+  if (dir.lengthSq() < 1e-10) return false
+  dir.normalize()
+  const up = _v1.set(0, 1, 0)
+  _q1.setFromUnitVectors(up, dir)
+  _q2.identity().slerp(_q1, share)
+  // limit pelvis tilt to a plausible range (≈ 28°)
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w)))
+  if (ang > 28 * D2R) _q2.identity().slerp(_q2, (28 * D2R) / ang)
+  hips.getWorldQuaternion(_boneW)
+  const aimedWorld = _q2.clone().multiply(_boneW)
+  const parent = hips.parent as THREE.Object3D | null
+  if (parent) parent.getWorldQuaternion(_parentQ)
+  else _parentQ.identity()
+  hips.quaternion.copy(_parentQ.clone().invert().multiply(aimedWorld))
+  hips.updateMatrix()
+  hips.updateWorldMatrix(true, true)
+  return true
+}
+
+// ───────────────────────────── torso twist + head ─────────────────────────────
+
+/**
+ * Orthonormal frame from a lateral (right) axis and a forward axis: x = right, y = up,
+ * z = backward (right-handed), so Euler yaw/pitch/roll read as turn / nod / tilt.
+ */
+function frameQuat(right: THREE.Vector3, fwd: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion | null {
+  const x = right.clone()
+  if (x.lengthSq() < 1e-10) return null
+  x.normalize()
+  const f = fwd.clone().addScaledVector(x, -fwd.dot(x))
+  if (f.lengthSq() < 1e-10) return null
+  f.normalize()
+  const y = new THREE.Vector3().crossVectors(x, f).normalize() // right × forward = up
+  const z = new THREE.Vector3().crossVectors(x, y).normalize()
+  _m4.makeBasis(x, y, z)
+  return out.setFromRotationMatrix(_m4)
+}
+/** Rotate a bone by a WORLD-space delta (children follow). */
+function rotateBoneWorld(bone: THREE.Bone, delta: THREE.Quaternion) {
+  bone.updateWorldMatrix(true, false)
+  bone.getWorldQuaternion(_boneW)
+  const aimedWorld = delta.clone().multiply(_boneW)
+  const parent = bone.parent as THREE.Object3D | null
+  if (parent) parent.getWorldQuaternion(_parentQ)
+  else _parentQ.identity()
+  bone.quaternion.copy(_parentQ.clone().invert().multiply(aimedWorld))
+  bone.updateMatrix()
+  bone.updateWorldMatrix(true, true)
+}
+
+/**
+ * Shoulder-line rotation about the spine axis (trunk twist). The spine aim only carries
+ * the lean; without this the chest never turns against the pelvis, which is most of what a
+ * swing looks like. Twist is spread up the spine (lower bones turn less).
+ */
+function twistTorso(
+  bonesByName: Map<string, THREE.Bone>,
+  pose: AlignedPose,
+  space: THREE.Object3D | null
+): boolean {
+  const lSh = pose.joints.get('LEFT_SHOULDER')
+  const rSh = pose.joints.get('RIGHT_SHOULDER')
+  const h = mid(pose, 'LEFT_HIP', 'RIGHT_HIP')
+  const s = mid(pose, 'LEFT_SHOULDER', 'RIGHT_SHOULDER')
+  const armL = bonesByName.get('LeftUpperArm')
+  const armR = bonesByName.get('RightUpperArm')
+  if (!lSh || !rSh || !h || !s || !armL || !armR) return false
+
+  const axis = stickWorld(s, space, new THREE.Vector3()).sub(stickWorld(h, space, new THREE.Vector3()))
+  if (axis.lengthSq() < 1e-10) return false
+  axis.normalize()
+  const target = stickWorld(rSh, space, new THREE.Vector3()).sub(stickWorld(lSh, space, new THREE.Vector3()))
+  target.addScaledVector(axis, -target.dot(axis))
+  if (target.lengthSq() < 1e-10) return false
+  target.normalize()
+
+  const chain = ['Spine', 'Spine1', 'Chest']
+    .map((n) => bonesByName.get(n))
+    .filter((b): b is THREE.Bone => !!b)
+  if (!chain.length) return false
+
+  const remaining = (): number => {
+    const a = armL.getWorldPosition(new THREE.Vector3())
+    const b = armR.getWorldPosition(new THREE.Vector3())
+    const cur = b.sub(a)
+    cur.addScaledVector(axis, -cur.dot(axis))
+    if (cur.lengthSq() < 1e-10) return 0
+    cur.normalize()
+    return Math.atan2(new THREE.Vector3().crossVectors(cur, target).dot(axis), cur.dot(target))
+  }
+
+  const limit = 85 * D2R
+  for (let i = 0; i < chain.length; i++) {
+    const a = THREE.MathUtils.clamp(remaining(), -limit, limit)
+    if (Math.abs(a) < 1e-4) break
+    const f = i === chain.length - 1 ? 1 : 0.3
+    rotateBoneWorld(chain[i]!, _q1.setFromAxisAngle(axis, a * f).clone())
+  }
+  return true
+}
+
+/**
+ * Head + neck from the stick's ears / nose. Head turn (yaw), nod (pitch) and tilt (roll)
+ * are measured against gravity, not against the leaning torso — a player keeps their head
+ * level while the trunk bends. The neck blends between the chest and the head so a lean
+ * becomes a gentle neck extension instead of the skull tipping back with the shoulders.
+ */
+function orientHead(
+  bonesByName: Map<string, THREE.Bone>,
+  bind: Map<string, THREE.Quaternion>,
+  pose: AlignedPose,
+  calib: RigCalibration,
+  space: THREE.Object3D | null
+): boolean {
+  const neck = bonesByName.get('Neck')
+  const head = bonesByName.get('Head')
+  const bindN = bind.get('Neck')
+  const bindH = bind.get('Head')
+  const nose = pose.joints.get('NOSE')
+  const eL = pose.joints.get('LEFT_EAR')
+  const eR = pose.joints.get('RIGHT_EAR')
+  const lSh = pose.joints.get('LEFT_SHOULDER')
+  const rSh = pose.joints.get('RIGHT_SHOULDER')
+  const h = mid(pose, 'LEFT_HIP', 'RIGHT_HIP')
+  if (!neck || !head || !bindN || !bindH || !nose || !eL || !eR || !lSh || !rSh || !h) return false
+
+  const W = (v: THREE.Vector3) => stickWorld(v, space, new THREE.Vector3())
+  const upS = W(lSh).add(W(rSh)).multiplyScalar(0.5).sub(W(h)).normalize()
+  const rightS = W(rSh).sub(W(lSh))
+  const fwdS = new THREE.Vector3().crossVectors(upS, rightS) // true forward
+  const earMid = W(eL).add(W(eR)).multiplyScalar(0.5)
+  const headFwd = W(nose).sub(earMid)
+  if (headFwd.lengthSq() < 1e-8) return false
+  // Nose behind the chest ⇒ depth sign unreliable this frame: leave the head on the torso.
+  if (fwdS.clone().normalize().dot(headFwd.clone().normalize()) < -0.2) return false
+
+  const qTorsoStick = frameQuat(rightS, fwdS, new THREE.Quaternion())
+  const qHeadStick = frameQuat(W(eR).sub(W(eL)), headFwd, new THREE.Quaternion())
+  // Rig's own facing at bind (same builder ⇒ same conventions as the stick frames).
+  const rightB = calib.bones.rightUpperArm.clone().sub(calib.bones.leftUpperArm)
+  const upB = calib.bones.leftUpperArm.clone().add(calib.bones.rightUpperArm).multiplyScalar(0.5).sub(calib.hipMid)
+  const qRef = frameQuat(rightB, new THREE.Vector3().crossVectors(upB, rightB), new THREE.Quaternion())
+  if (!qTorsoStick || !qHeadStick || !qRef) return false
+  const refInv = qRef.clone().invert()
+
+  const eulHead = new THREE.Euler().setFromQuaternion(qHeadStick.clone().multiply(refInv), 'YXZ')
+  const eulTorso = new THREE.Euler().setFromQuaternion(qTorsoStick.clone().multiply(refInv), 'YXZ')
+
+  // Turn: free up to what a neck allows relative to the shoulders.
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+  const yaw = eulTorso.y + THREE.MathUtils.clamp(wrap(eulHead.y - eulTorso.y), -70 * D2R, 70 * D2R)
+  // Nod: nose sits below the ear line even when looking straight ahead (anatomy).
+  const pitch = THREE.MathUtils.clamp(eulHead.x + NOSE_EAR_PITCH, -35 * D2R, 38 * D2R)
+  const roll = THREE.MathUtils.clamp(eulHead.z, -20 * D2R, 20 * D2R)
+  const headWorld = new THREE.Quaternion().setFromEuler(_eul.set(pitch, yaw, roll, 'YXZ'))
+
+  // Neck: blend from "riding the chest" toward the head's orientation.
+  const np = neck.parent as THREE.Object3D | null
+  if (np) np.getWorldQuaternion(_parentQ)
+  else _parentQ.identity()
+  const neckRiding = _parentQ.clone().multiply(bindN)
+  const neckWorld = neckRiding.clone().slerp(headWorld, 0.45)
+  neck.quaternion.copy(_parentQ.clone().invert().multiply(neckWorld))
+  neck.updateMatrix()
+  neck.updateWorldMatrix(true, true)
+
+  // Head: whatever remains to reach the desired world orientation.
+  neck.getWorldQuaternion(_boneW)
+  head.quaternion.copy(_boneW.clone().invert().multiply(headWorld))
+  head.updateMatrix()
+  head.updateWorldMatrix(true, true)
+  return true
+}
+function hipMidFromBones(bonesByName: Map<string, THREE.Bone>, calib: RigCalibration): THREE.Vector3 {
+  const l = bonesByName.get('LeftUpperLeg')
+  const r = bonesByName.get('RightUpperLeg')
+  if (!l || !r) return calib.hipMid.clone()
+  return l.getWorldPosition(new THREE.Vector3()).add(r.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5)
+}
 /**
  * Full-body retarget: pelvis first, then spine + two-bone IK from live bone origins.
  * `space` is the figure group — stick joints and bone roots are compared in that local frame.
@@ -282,89 +717,31 @@ export function applyIkRetarget(
   const placed = placePelvis(bonesByName, positions, pose, spaceRoot)
   let aimed = placed ? 1 : 0
   if (yawPelvisToStick(bonesByName, bind, pose, spaceRoot)) aimed++
+  // Pelvis shares the torso lean (then re-seat the hips on the stick mid-hip).
+  if (tiltPelvisWithTorso(bonesByName, pose, spaceRoot, 0.32)) {
+    placePelvis(bonesByName, positions, pose, spaceRoot)
+    aimed++
+  }
 
   // Limb aims use WORLD dirs (setBoneWorldAim). Stick joints are figure-local —
   // convert every target through space.localToWorld so FACE_CAM yaw cannot shear IK.
   aimed += aimSpine(bonesByName, restDirs, bind, pose, spaceRoot)
+  // Trunk twist: turn the chest so the shoulder line follows the stick (not just the lean).
+  if (twistTorso(bonesByName, pose, spaceRoot)) aimed++
 
   const hips = bonesByName.get('Hips')
   if (hips) hips.updateWorldMatrix(true, true)
 
-  const legs: Array<{
-    side: 'LEFT' | 'RIGHT'
-    upper: string
-    lower: string
-    foot: string
-    hinge: [number, number, number]
-  }> = [
-    {
-      side: 'LEFT',
-      upper: 'LeftUpperLeg',
-      lower: 'LeftLowerLeg',
-      foot: 'LeftFoot',
-      hinge: [-1, 0, 0],
-    },
-    {
-      side: 'RIGHT',
-      upper: 'RightUpperLeg',
-      lower: 'RightLowerLeg',
-      foot: 'RightFoot',
-      hinge: [-1, 0, 0],
-    },
+  const legs: LegBones[] = [
+    { side: 'LEFT', upper: 'LeftUpperLeg', lower: 'LeftLowerLeg', foot: 'LeftFoot' },
+    { side: 'RIGHT', upper: 'RightUpperLeg', lower: 'RightLowerLeg', foot: 'RightFoot' },
   ]
-
   for (const leg of legs) {
-    const upper = bonesByName.get(leg.upper)
-    const lower = bonesByName.get(leg.lower)
-    const bindU = bind.get(leg.upper)
-    const bindL = bind.get(leg.lower)
-    const restU = restDirs.get(leg.upper)
-    const restL = restDirs.get(leg.lower)
-    const hip = pose.joints.get(`${leg.side}_HIP`)
-    const ankle = pose.joints.get(`${leg.side}_ANKLE`)
-    const knee = pose.joints.get(`${leg.side}_KNEE`)
-    if (!upper || !lower || !bindU || !bindL || !restU || !restL || !hip) continue
-    // RuView/MiKaPo: aim by segment *direction* (parent→child MP), not MP joint
-    // positions — bone lengths stay on the character so elbows/knees don't chase dots.
-    if (knee) {
-      stickWorld(hip, spaceRoot, _worldA)
-      stickWorld(knee, spaceRoot, _worldB)
-      const d = _worldB.sub(_worldA)
-      if (d.lengthSq() > 1e-10) {
-        // Full-weight aim: PoseScrub (raw MP) and character must read the same motion.
-        // Soft weights made the mesh lag/warp away from the stick the user trusts.
-        setBoneWorldAim(upper, bindU, restU, d.normalize(), 1)
-        aimed++
-      }
-      upper.updateWorldMatrix(true, true)
-      lower.updateWorldMatrix(true, false)
-    }
-    if (knee && ankle) {
-      stickWorld(knee, spaceRoot, _worldA)
-      stickWorld(ankle, spaceRoot, _worldB)
-      const d = _worldB.sub(_worldA)
-      if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(lower, bindL, restL, d.normalize(), 1)
-        aimed++
-      }
-      lower.updateWorldMatrix(true, false)
-    }
-
-    // Rigid shoe: NEVER aim Foot at toe/heel (flat or 3D). That twist folds the
-    // skinned sole into itself (see Compare t≈0.68 back foot). Keep Foot + Toe at
-    // bind under the shin — ankle motion is LowerLeg only (knee→ankle).
-    const foot = bonesByName.get(leg.foot)
-    const bindF = bind.get(leg.foot)
-    const posF = bindPos?.get(leg.foot)
-    if (foot && bindF) {
-      foot.quaternion.copy(bindF)
-      if (posF) foot.position.copy(posF)
-      foot.updateMatrix()
-      foot.updateWorldMatrix(true, false)
-      aimed++
-    }
+    aimed += solveLeg(leg, bonesByName, restDirs, bind, bindPos, pose, calib, spaceRoot)
   }
-
+  // Corrective half-angle bone at the knee (no-op on rigs without it).
+  if (driveShareBone(bonesByName, 'CC_Base_L_KneeShareBone', 'LeftUpperLeg', 'LeftLowerLeg', bind)) aimed++
+  if (driveShareBone(bonesByName, 'CC_Base_R_KneeShareBone', 'RightUpperLeg', 'RightLowerLeg', bind)) aimed++
   // Toe bones never articulate — hard lock bind (after Foot so hierarchy is stable).
   for (const toeName of ['LeftToeBase', 'RightToeBase'] as const) {
     const toe = bonesByName.get(toeName)
@@ -439,6 +816,10 @@ export function applyIkRetarget(
     }
   }
 
+  // Corrective half-angle bone at the elbow (no-op on rigs without it).
+  if (driveShareBone(bonesByName, 'CC_Base_L_ElbowShareBone', 'LeftUpperArm', 'LeftLowerArm', bind)) aimed++
+  if (driveShareBone(bonesByName, 'CC_Base_R_ElbowShareBone', 'RightUpperArm', 'RightLowerArm', bind)) aimed++
+
   // Mesh neck/head only (stick unchanged). Aiming BOTH Neck and Head at NOSE
   // double-folds the chain (chin tuck / "broken neck"). Keep Head on bind;
   // soft-aim Neck once toward ear mid / cranial up so the skull stays upright.
@@ -465,7 +846,9 @@ export function applyIkRetarget(
     }
   }
 
-  if (neck && bindN && restN && skullTarget) {
+  const headDone = orientHead(bonesByName, bind, pose, calib, spaceRoot)
+  if (headDone) aimed++
+  if (!headDone && neck && bindN && restN && skullTarget) {
     stickWorld(skullTarget, spaceRoot, _worldA)
     neck.getWorldPosition(_rootPos)
     const neckDir = _worldA.sub(_rootPos)
@@ -475,7 +858,7 @@ export function applyIkRetarget(
     }
   }
   // Head stays on bind (already reset above) — rides under Neck without a second fold.
-  if (head && bindH) {
+  if (!headDone && head && bindH) {
     head.quaternion.copy(bindH)
     head.updateMatrix()
     aimed++

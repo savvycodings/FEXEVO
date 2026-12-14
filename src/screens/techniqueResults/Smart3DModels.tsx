@@ -26,6 +26,7 @@ import {
 } from './smart3dBones'
 import { formatBiomechQa, measureBiomech } from './smart3dBiomechMetrics'
 import { applyIkRetarget, sampleStickFromBones } from './smart3dIk'
+import { refinePoseFrames } from './smart3dPoseRefine'
 import { Smart3DDebugStick } from './smart3dDebugStick'
 import {
   alignPoseFrameHybrid,
@@ -172,7 +173,7 @@ function Figure({
   onReady,
   /** Map shared Play t → this figure's sample t (Ideal uses contact warp). */
   mapTime,
-  poseFrames,
+  poseFrames: rawPoseFrames,
   impactFrame = null,
   fps = null,
   racketSide = 'RIGHT',
@@ -204,6 +205,8 @@ function Figure({
   inspectBone?: string
   onJointStatus: (status: JointStatus) => void
 }) {
+  /** Clip-level cleanup: confidence-weighted smoothing + image-guided arm directions. */
+  const poseFrames = useMemo(() => (rawPoseFrames?.length ? refinePoseFrames(rawPoseFrames) : rawPoseFrames), [rawPoseFrames])
   const prepared = useMemo(() => {
     // Skinned meshes need SkeletonUtils.clone so each figure gets its own skeleton.
     const root = cloneSkinned(gltf.scene)
@@ -237,9 +240,13 @@ function Figure({
           material.depthWrite = false
         } else if (silver) {
           const std = material as THREE.MeshStandardMaterial
-          if (std.color) std.color.lerp(new THREE.Color('#C8D0DC'), 0.45)
-          if ('metalness' in std) std.metalness = Math.max(std.metalness ?? 0, 0.35)
-          if ('roughness' in std) std.roughness = Math.min(std.roughness ?? 1, 0.55)
+          // Baked-emissive skins (AXEVO Odin) already carry their final look; tinting the
+          // black base colour would wash them out under scene lights.
+          if (!std.emissiveMap) {
+            if (std.color) std.color.lerp(new THREE.Color('#C8D0DC'), 0.45)
+            if ('metalness' in std) std.metalness = Math.max(std.metalness ?? 0, 0.35)
+            if ('roughness' in std) std.roughness = Math.min(std.roughness ?? 1, 0.55)
+          }
         }
         return material
       })
@@ -338,9 +345,9 @@ function Figure({
     lastSampleT.current = sampleT
     const step = Math.min(Math.max(delta, 0), 1 / 20)
     // Light smoothing only — heavy EMA made the mesh drift away from PoseScrub (raw MP).
-    // Never soften Foot/Toe — EMA was reintroducing crumple after flat-foot IK.
+    // Toes stay locked; Foot is now a limited ankle (dorsi/plantar clamp), so light EMA is safe.
     const armBone = /Arm|Hand/
-    const lockFoot = /Foot|Toe/
+    const lockFoot = /Toe/
     for (const [name, bone] of prepared.bonesByName) {
       if (lockFoot.test(name)) continue
       const rate = armBone.test(name) ? 28 : 36
