@@ -14,6 +14,7 @@ import {
   StatusBar,
   Pressable,
   BackHandler,
+  InteractionManager,
   useWindowDimensions,
   type ImageSourcePropType,
 } from 'react-native'
@@ -560,6 +561,10 @@ export function Technique() {
   const [sendVideoToCoach, setSendVideoToCoach] = useState(false)
   const [userShot, setUserShot] = useState<UserShotDeclaration | null>(null)
   const pickVideoRef = useRef<(() => Promise<void>) | null>(null)
+  const pickerBusyRef = useRef(false)
+  /** Capture to start once the how-to Modal has fully left the screen (iOS can't present over it). */
+  const afterHowToDismissRef = useRef<(() => void) | null>(null)
+  const afterHowToTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pickGalleryRef = useRef<(() => Promise<void>) | null>(null)
   const uploadVideoRef = useRef<((uri: string, fileName: string, mimeType: string) => Promise<void>) | null>(null)
   const [assignedCoach, setAssignedCoach] = useState<AICoachAssignedCoach | null>(null)
@@ -1594,48 +1599,88 @@ export function Technique() {
     Alert.alert(t('technique.lowResolutionTitle'), t('technique.lowResolutionBlocked'))
   }
 
-  async function pickVideo() {
-    let status = (await ImagePicker.requestCameraPermissionsAsync()).status
-    let useLibrary = false
-    if (status !== 'granted') {
-      const mediaPerm = await ImagePicker.requestMediaLibraryPermissionsAsync()
-      if (mediaPerm.status !== 'granted') return
-      useLibrary = true
+  /**
+   * Every picker entry point goes through here so a tap can never silently do nothing:
+   *  - one picker at a time (a second launch while one is open hangs / rejects on iOS),
+   *  - any thrown error is shown to the user instead of becoming an unhandled rejection.
+   */
+  async function runPicker(open: () => Promise<void>): Promise<void> {
+    if (pickerBusyRef.current || uploading) return
+    pickerBusyRef.current = true
+    try {
+      await open()
+    } catch (err) {
+      console.error('[Technique] Picker error', err)
+      const detail = err instanceof Error && err.message ? `\n\n${err.message}` : ''
+      setUploadError(err instanceof Error ? err.message : t('technique.pickerErrorBody'))
+      Alert.alert(t('technique.pickerErrorTitle'), `${t('technique.pickerErrorBody')}${detail}`)
+    } finally {
+      pickerBusyRef.current = false
     }
+  }
 
-    const result = useLibrary
-      ? await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS)
-      : await ImagePicker.launchCameraAsync(VIDEO_PICKER_OPTIONS)
-    if (result.canceled || !result.assets?.[0]) return
-    const asset = result.assets[0]
+  /** Hand a picked asset to the uploader, or say why we can't. */
+  async function handlePickedAsset(
+    result: ImagePicker.ImagePickerResult,
+  ): Promise<void> {
+    if (result.canceled) return
+    const asset = result.assets?.[0]
+    if (!asset?.uri) {
+      Alert.alert(t('technique.pickerErrorTitle'), t('technique.pickerNoVideoBody'))
+      return
+    }
     if (assetBelowMinResolution(asset.width, asset.height)) {
       showLowResolutionAlert()
       return
     }
     await uploadVideo(asset.uri, asset.fileName ?? 'video.mp4', asset.mimeType ?? 'video/mp4')
+  }
+
+  /**
+   * iOS uses the system photo picker, which needs no library permission; gating on it made
+   * "denied" silently do nothing. Elsewhere, ask — and explain if it's refused.
+   */
+  async function ensureLibraryAccess(): Promise<boolean> {
+    if (Platform.OS === 'ios' || Platform.OS === 'web') return true
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
+    if (perm.granted) return true
+    Alert.alert(t('commonAlerts.permissionNeeded'), t('technique.pickerPermissionBody'))
+    return false
+  }
+
+  async function pickVideo() {
+    await runPicker(async () => {
+      const cam = await ImagePicker.requestCameraPermissionsAsync()
+      if (cam.granted) {
+        await handlePickedAsset(await ImagePicker.launchCameraAsync(VIDEO_PICKER_OPTIONS))
+        return
+      }
+      if (!(await ensureLibraryAccess())) return
+      await handlePickedAsset(await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS))
+    })
   }
 
   async function pickDocument() {
-    const result = await DocumentPicker.getDocumentAsync({
-      type: 'video/*',
-      copyToCacheDirectory: true,
+    await runPicker(async () => {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'video/*',
+        copyToCacheDirectory: true,
+      })
+      if (result.canceled) return
+      const f = result.assets?.[0]
+      if (!f?.uri) {
+        Alert.alert(t('technique.pickerErrorTitle'), t('technique.pickerNoVideoBody'))
+        return
+      }
+      await uploadVideo(f.uri, f.name ?? 'video.mp4', f.mimeType ?? 'video/mp4')
     })
-    if (result.canceled) return
-    const f = result.assets[0]
-    await uploadVideo(f.uri, f.name ?? 'video.mp4', f.mimeType ?? 'video/mp4')
   }
 
   async function pickFromGallery() {
-    const mediaPerm = await ImagePicker.requestMediaLibraryPermissionsAsync()
-    if (mediaPerm.status !== 'granted') return
-    const result = await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS)
-    if (result.canceled || !result.assets?.[0]) return
-    const asset = result.assets[0]
-    if (assetBelowMinResolution(asset.width, asset.height)) {
-      showLowResolutionAlert()
-      return
-    }
-    await uploadVideo(asset.uri, asset.fileName ?? 'video.mp4', asset.mimeType ?? 'video/mp4')
+    await runPicker(async () => {
+      if (!(await ensureLibraryAccess())) return
+      await handlePickedAsset(await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS))
+    })
   }
 
   /** Straight to capture: record in the card, or open the file picker (no shot stepper). */
@@ -1660,15 +1705,30 @@ export function Technique() {
     setPendingHowToAction(null)
   }
 
+  function runAfterHowToDismiss() {
+    if (afterHowToTimerRef.current) {
+      clearTimeout(afterHowToTimerRef.current)
+      afterHowToTimerRef.current = null
+    }
+    const go = afterHowToDismissRef.current
+    afterHowToDismissRef.current = null
+    go?.()
+  }
+
   async function acceptHowToModal() {
     const action = pendingHowToAction
     setShowHowToModal(false)
     setPendingHowToAction(null)
     if (action === 'record' || action === 'gallery' || action === 'cloud') {
       // Web: open the file picker inside this tap's user activation. iOS: a picker presented
-      // while the how-to Modal is still dismissing never shows, so wait for the close animation.
+      // while the how-to Modal is still dismissing never shows (or never closes), so start it
+      // from the Modal's onDismiss. The timer is only a fallback if onDismiss doesn't fire.
       if (Platform.OS === 'web') startCapture(action)
-      else setTimeout(() => startCapture(action), 400)
+      else {
+        afterHowToDismissRef.current = () => startCapture(action)
+        if (afterHowToTimerRef.current) clearTimeout(afterHowToTimerRef.current)
+        afterHowToTimerRef.current = setTimeout(runAfterHowToDismiss, Platform.OS === 'ios' ? 1200 : 450)
+      }
     }
     if (hideHowToNextTime) {
       setSkipHowToModal(true)
@@ -1685,7 +1745,13 @@ export function Technique() {
     if (!ready) return
     setUserShot(ready.shot)
     if (ready.action === 'record') setInCardRecording(true)
-    else void pickGalleryRef.current?.()
+    else {
+      // Coming back from the shot stepper: let the screen transition finish before presenting the
+      // system picker, otherwise iOS drops the presentation (or the picker never dismisses).
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(() => void pickGalleryRef.current?.(), Platform.OS === 'ios' ? 450 : 150)
+      })
+    }
   }, [])
 
   const handleInCardRecorded = useCallback((uri: string, fileName: string, mimeType: string) => {
@@ -1777,6 +1843,8 @@ export function Technique() {
       }
       const message = err instanceof Error ? err.message : 'Upload failed. Please try again.'
       setUploadError(message)
+      // The failure screen shows `analysisError`; surface the real upload reason there.
+      setAnalysisError(message)
       setUploadProgress(0)
       openProcessFailedScreen()
     } finally {
@@ -4215,6 +4283,10 @@ export function Technique() {
         transparent
         animationType="fade"
         onRequestClose={closeHowToModal}
+        onDismiss={() => {
+          // iOS fires this once the modal is fully gone; give UIKit a beat to settle.
+          if (afterHowToDismissRef.current) setTimeout(runAfterHowToDismiss, 150)
+        }}
       >
         <View style={styles.howToOverlay}>
           <TouchableOpacity

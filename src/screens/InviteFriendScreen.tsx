@@ -492,14 +492,12 @@ export function InviteFriendScreen() {
   }
 
   function openRankedPlayer(p: RankedPlayer) {
-    navigation.navigate("LeaderboardPlayer", {
+    // Same coach-style public profile every other player/friend row opens.
+    navigation.navigate("PlayerProfile", {
       userId: p.userId,
       name: p.name,
-      image: p.image,
+      imageUri: resolveUploadUrl(p.image),
       areaLocation: [p.city, p.countryName].filter(Boolean).join(", ") || null,
-      totalXp: p.totalXp,
-      rank: p.rank,
-      overallScore: p.rating,
     });
   }
 

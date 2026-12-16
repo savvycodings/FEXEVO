@@ -1,4 +1,4 @@
-import { Component, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { Component, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import { Asset } from 'expo-asset'
 import { Canvas, useFrame, useThree } from '@react-three/fiber/native'
@@ -33,13 +33,15 @@ import { Smart3DDebugStick } from './smart3dDebugStick'
 import {
   alignPoseFrameHybrid,
   estimateClipAlignScale,
+  estimateClipLeanWeight,
+  estimateClipFacing,
   flipAlignedPoseY180,
+  hermiteAlignedPose,
   lerpAlignedPose,
   type AlignedPose,
 } from './smart3dPoseAlign'
 import { measureRigCalibration, type RigCalibration } from './smart3dRigCalib'
 import { lerpRootTravelMeters, strokeRootRef } from './smart3dRootTravel'
-import { warpPlayTime } from './smart3dWarp'
 import { useSmart3DViewport } from './smart3dViewport'
 import { Smart3DJointInspector, type Inspection, type JointStatus } from './Smart3DJointInspector'
 import { makeNativeJointProbe } from './smart3dJointVisibility'
@@ -139,10 +141,10 @@ const FIGURE_W = 2.5
 const SIDE_X = 1.3
 /** Fallback when pose/fps missing — ~BEFORE+AFTER contact window. */
 const DEFAULT_SWING_SECONDS = 1.75
-/** 0.5× first — pose truth is ~video fps (~24–60); half-speed reads smoother for coaching. */
-const PLAY_RATES = [0.5, 1] as const
+/** Real video pace first (1× = the swing at the speed it was filmed); tap for 0.5× slow motion. */
+const PLAY_RATES = [1, 0.5] as const
 type PlayRate = (typeof PLAY_RATES)[number]
-const DEFAULT_PLAY_RATE: PlayRate = 0.5
+const DEFAULT_PLAY_RATE: PlayRate = 1
 const STEP = Math.PI / 4
 const REST_ROOT = { yaw: 0, tilt: 0, drop: 0 }
 
@@ -290,6 +292,16 @@ function Figure({
     if (!poseFrames?.length) return null
     return estimateClipAlignScale(poseFrames, prepared.calib, true)
   }, [poseFrames, prepared.calib])
+  /** Trunk-lean correction strength: only for side-on clips (see estimateClipLeanWeight). */
+  const clipLeanWeight = useMemo(() => (poseFrames?.length ? estimateClipLeanWeight(poseFrames) : 0), [poseFrames])
+  /** Which way the player faces in the image — lets side-on clips follow the image's front/back limb angles. */
+  const clipFacing = useMemo(() => (poseFrames?.length ? estimateClipFacing(poseFrames) : 0), [poseFrames])
+  /** Aligned stick per tracked frame (alignment is the costly step; playback revisits frames). */
+  const alignCache = useMemo(
+    () => new Map<number, AlignedPose | null>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [poseFrames, prepared.calib, clipAlignScale, clipLeanWeight, clipFacing]
+  )
   /** Stroke window for lateral root travel (stance ref at start). */
   const strokeWindow = useMemo(() => {
     if (!poseFrames?.length) return null
@@ -316,6 +328,8 @@ function Figure({
         calib: prepared.calib,
         mirrorXZ: false,
         lockedScale: clipAlignScale ?? undefined,
+        leanWeight: clipLeanWeight,
+        facingSign: clipFacing,
       })
       if (!a) continue
       a = flipAlignedPoseY180(a)
@@ -323,7 +337,7 @@ function Figure({
       if (y != null && Number.isFinite(y)) yaws.push(y)
     }
     return yaws.length ? meanAngle(yaws) : 0
-  }, [poseFrames, impactFrame, fps, racketSide, strokeOverride, prepared.calib, clipAlignScale])
+  }, [poseFrames, impactFrame, fps, racketSide, strokeOverride, prepared.calib, clipAlignScale, clipLeanWeight, clipFacing])
   const livePoseAvailable = useRef(false)
   const marker = useRef<THREE.Group>(null)
   const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
@@ -423,20 +437,46 @@ function Figure({
     if (poseFrames?.length) {
       const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
       if (pair) {
-        const a = alignPoseFrameHybrid(pair.a, {
-          figureH: FIGURE_H,
-          calib,
-          mirrorXZ: false,
-          lockedScale: clipAlignScale ?? undefined,
-        })
-        const b = alignPoseFrameHybrid(pair.b, {
-          figureH: FIGURE_H,
-          calib,
-          mirrorXZ: false,
-          lockedScale: clipAlignScale ?? undefined,
-        })
-        if (a && b) aligned = lerpAlignedPose(a, b, pair.alpha)
-        else aligned = a ?? b
+        const alignRow = (row: PoseFrameRow): AlignedPose | null => {
+          const hit = alignCache.get(row.frame)
+          if (hit !== undefined) return hit
+          const v = alignPoseFrameHybrid(row, {
+            figureH: FIGURE_H,
+            calib,
+            mirrorXZ: false,
+            lockedScale: clipAlignScale ?? undefined,
+            leanWeight: clipLeanWeight,
+            facingSign: clipFacing,
+          })
+          if (alignCache.size > 400) alignCache.clear()
+          alignCache.set(row.frame, v)
+          return v
+        }
+        const a = alignRow(pair.a)
+        const b = alignRow(pair.b)
+        if (a && b && pair.a.frame !== pair.b.frame) {
+          // Neighbouring tracked frames give the motion a slope, so it flows through each
+          // sample instead of changing speed at every frame boundary.
+          let prevRow: PoseFrameRow | null = null
+          let nextRow: PoseFrameRow | null = null
+          for (const row of poseFrames) {
+            if (row.frame < pair.a.frame && (!prevRow || row.frame > prevRow.frame)) prevRow = row
+            if (row.frame > pair.b.frame && (!nextRow || row.frame < nextRow.frame)) nextRow = row
+          }
+          const pa = prevRow ? alignRow(prevRow) : null
+          const pb = nextRow ? alignRow(nextRow) : null
+          aligned = hermiteAlignedPose(
+            pa,
+            a,
+            b,
+            pb,
+            prevRow?.frame ?? pair.a.frame,
+            pair.a.frame,
+            pair.b.frame,
+            nextRow?.frame ?? pair.b.frame,
+            pair.alpha
+          )
+        } else aligned = a ?? b
         // Floor-axis L/R travel from raw image ankle/hip X (before Y180 so FACE_CAM
         // maps image-right to screen-right). Sole Y plant stays; only additive X.
         if (aligned && rootRefX != null) {
@@ -466,6 +506,18 @@ function Figure({
         if (aligned) {
           const jumped = Math.abs(t - lastSampleT.current) > 0.07
           const prevStick = smoothStick.current
+          // A joint the tracker lost for a frame must not vanish: an arm with no elbow/wrist
+          // target falls back to the bind pose (arms hanging at the side) for that frame and
+          // then snaps back out. Keep its last known place until it is tracked again.
+          if (prevStick && !jumped) {
+            let patched: Map<string, THREE.Vector3> | null = null
+            for (const [name, p] of prevStick.joints) {
+              if (aligned.joints.has(name)) continue
+              if (!patched) patched = new Map(aligned.joints)
+              patched.set(name, p.clone())
+            }
+            if (patched) aligned = { ...aligned, joints: patched }
+          }
           if (!jumped && prevStick) {
             let move = 0
             let n = 0
@@ -663,6 +715,7 @@ function Driver({
 }) {
   const invalidate = useThree((s) => s.invalidate)
   const lastEmit = useRef(-1)
+  const lastEmitMs = useRef(0)
   useEffect(() => {
     const v = view.current
     v.kick = invalidate
@@ -679,15 +732,21 @@ function Driver({
     const c = clock.current
     if (c.playing) {
       const span = Math.max(0.2, playSecondsRef.current)
-      c.t += step / span
+      // The swing clock follows real time even when the renderer is slow (the 1/20 s cap above is
+      // only for the camera turn); capping it made a slow device play the swing in slow motion.
+      c.t += Math.min(delta, 0.25) / span
       // Loop the swing scrub until the user pauses.
       if (c.t >= 1) {
         c.t = c.t % 1
         onEnd()
       }
     }
-    if (onPlayTime && (c.playing || Math.abs(c.t - lastEmit.current) > 0.01)) {
+    // The readout under the canvas only needs ~12 updates a second. Re-rendering the whole screen
+    // on every drawn frame starves the JS thread on phones and makes the figures hitch.
+    const nowMs = Date.now()
+    if (onPlayTime && (c.playing ? nowMs - lastEmitMs.current > 80 : Math.abs(c.t - lastEmit.current) > 0.01)) {
       lastEmit.current = c.t
+      lastEmitMs.current = nowMs
       onPlayTime(c.t, c.playing)
     }
     if (c.playing || v.shown !== v.target) invalidate()
@@ -759,8 +818,11 @@ type Props = {
   hideControls?: boolean
   /** Drawn over the canvas (labels, view presets). */
   children?: ReactNode
-  /** Shared Play clock (0..1) for MediaPipe scrub / QA. */
-  onPlayTime?: (t: number, playing: boolean) => void
+  /**
+   * Play position in each swing's own 0..1: `t` = Your Shot, `idealT` = Ideal. They differ when
+   * the two swings have different real durations (the shorter one holds at 1 until the loop restarts).
+   */
+  onPlayTime?: (t: number, playing: boolean, idealT?: number) => void
   /** Your Shot MediaPipe frames (aim retarget + debug stick). */
   poseFrames?: PoseFrameRow[]
   impactFrame?: number | null
@@ -818,7 +880,7 @@ export function Smart3DModels({
   const clock = useRef<Clock>({ t: view.current.playT ?? 0, playing: false })
   const [playing, setPlaying] = useState(false)
   const [playT, setPlayT] = useState(clock.current.t)
-  /** Default 0.5× for smoother review; tap to 1× for real video pace. */
+  /** Default 1× = real video pace; tap for 0.5× slow motion. */
   const [playRate, setPlayRate] = useState<PlayRate>(DEFAULT_PLAY_RATE)
   const [ready, setReady] = useState(0)
   const cameraWindow = useRef<CameraWindow>({ crop: view.current.crop ?? FIT, pitch: view.current.pitch ?? 0 })
@@ -850,8 +912,43 @@ export function Smart3DModels({
     () => swingDurationSeconds(poseFrames, impactFrame, fps, racketSide, strokeOverride),
     [poseFrames, impactFrame, fps, racketSide, strokeOverride]
   )
-  const playSecondsRef = useRef(swingSeconds / playRate)
-  playSecondsRef.current = Math.max(0.2, swingSeconds / playRate)
+  useEffect(() => {
+    if (__DEV__) console.log(`[smart3d] swing window ${swingSeconds.toFixed(2)}s @ ${fps ?? 'default'} fps, rate ${playRate}x`)
+  }, [swingSeconds, fps, playRate])
+  /**
+   * Compare plays each figure at its own real speed from a shared start: the shared clock runs
+   * over the longer of the two swings, and the shorter one simply holds its finish pose until
+   * the loop restarts. (No contact warp — that stretched one swing to fit the other.)
+   */
+  const idealSwingSeconds = useMemo(
+    () =>
+      idealPoseFrames?.length
+        ? swingDurationSeconds(idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride)
+        : swingSeconds,
+    [idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride, swingSeconds]
+  )
+  const totalSwingSeconds = Math.max(swingSeconds, idealSwingSeconds)
+  const durationsRef = useRef({ player: swingSeconds, ideal: idealSwingSeconds, total: totalSwingSeconds })
+  durationsRef.current = { player: swingSeconds, ideal: idealSwingSeconds, total: totalSwingSeconds }
+  const mapPlayerTime = useCallback(
+    (t: number) => Math.min(1, (t * durationsRef.current.total) / durationsRef.current.player),
+    []
+  )
+  const mapIdealTime = useCallback(
+    (t: number) => Math.min(1, (t * durationsRef.current.total) / durationsRef.current.ideal),
+    []
+  )
+  const emitPlayTime = (t: number, isPlaying: boolean) =>
+    onPlayTimeRef.current?.(mapPlayerTime(t), isPlaying, mapIdealTime(t))
+  useEffect(() => {
+    if (__DEV__) {
+      console.log(
+        `[smart3d] compare durations you=${swingSeconds.toFixed(2)}s ideal=${idealSwingSeconds.toFixed(2)}s (shared loop ${totalSwingSeconds.toFixed(2)}s)`
+      )
+    }
+  }, [swingSeconds, idealSwingSeconds, totalSwingSeconds])
+  const playSecondsRef = useRef(totalSwingSeconds / playRate)
+  playSecondsRef.current = Math.max(0.2, totalSwingSeconds / playRate)
 
   const cyclePlayRate = () => {
     setPlayRate((prev) => {
@@ -869,8 +966,9 @@ export function Smart3DModels({
   }, [orbitEnabled, onPinchActiveChange])
 
   useEffect(() => {
-    onPlayTimeRef.current?.(clock.current.t, clock.current.playing)
+    emitPlayTime(clock.current.t, clock.current.playing)
     setPlayT(clock.current.t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const viewport = useSmart3DViewport({
@@ -911,7 +1009,7 @@ export function Smart3DModels({
     view.current.playT = c.t
     setPlaying(isPlaying)
     setPlayT(c.t)
-    onPlayTimeRef.current?.(c.t, isPlaying)
+    emitPlayTime(c.t, isPlaying)
     view.current.kick?.()
   }
 
@@ -940,22 +1038,6 @@ export function Smart3DModels({
   const span = side ? SIDE_X * 2 + FIGURE_W : FIGURE_W
   const playerX = side ? -SIDE_X : 0
   const idealX = side ? SIDE_X : 0
-
-  /** Ideal samples contact-warped time so both figures hit on the same Play beat. */
-  const idealMapTime = useMemo(() => {
-    if (!playerBoneTrack || !idealBoneTrack) return undefined
-    const player = {
-      contactAt: playerBoneTrack.contactAt,
-      startAt: 0,
-      endAt: 1,
-    }
-    const ideal = {
-      contactAt: idealBoneTrack.contactAt,
-      startAt: 0,
-      endAt: 1,
-    }
-    return (t: number) => warpPlayTime(t, player, ideal)
-  }, [playerBoneTrack, idealBoneTrack])
 
   return (
     <View style={[styles.wrap, fill && styles.grow]} testID={testID}>
@@ -989,7 +1071,7 @@ export function Smart3DModels({
                 view.current.playT = t
                 setPlayT(t)
                 setPlaying(isPlaying)
-                onPlayTimeRef.current?.(t, isPlaying)
+                emitPlayTime(t, isPlaying)
               }}
             />
             <CameraRig span={span} windowRef={cameraWindow} />
@@ -1016,6 +1098,7 @@ export function Smart3DModels({
                   boneTrack={playerBoneTrack}
                   clock={clock}
                   view={view}
+                  mapTime={mapPlayerTime}
                   poseFrames={poseFrames}
                   impactFrame={impactFrame}
                   fps={fps}
@@ -1036,7 +1119,7 @@ export function Smart3DModels({
                   boneTrack={idealBoneTrack}
                   clock={clock}
                   view={view}
-                  mapTime={idealMapTime}
+                  mapTime={mapIdealTime}
                   poseFrames={idealPoseFrames}
                   impactFrame={idealImpactFrame}
                   fps={idealFps}

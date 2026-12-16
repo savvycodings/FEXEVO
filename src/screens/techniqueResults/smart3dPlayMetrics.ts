@@ -36,12 +36,16 @@ export function playSyncedBiomech(
     idealStroke?: Partial<StrokeWindow> | null
     youContactAt?: number
     idealContactAt?: number
+    /** Ideal's own 0..1 when each swing plays at its real speed (skips the contact warp). */
+    idealT?: number
   }
 ): PlayMetricRow[] {
   if (!youFrames?.length) return []
   const t = Math.max(0, Math.min(1, playT))
   const idealT =
-    opts.youContactAt != null && opts.idealContactAt != null
+    opts.idealT != null
+      ? Math.max(0, Math.min(1, opts.idealT))
+      : opts.youContactAt != null && opts.idealContactAt != null
       ? warpPlayTime(
           t,
           { contactAt: opts.youContactAt },

@@ -532,6 +532,12 @@ export function Smart3DView({
   } | null>(null)
   /** Shared Compare/Overlay Play clock for MediaPipe scrub QA. */
   const [playT, setPlayT] = useState(0)
+  /** Ideal's own 0..1 (differs from `playT` when the two swings last different real times). */
+  const [idealPlayT, setIdealPlayT] = useState(0)
+  const onModelsPlayTime = useCallback((t: number, _playing: boolean, idealT?: number) => {
+    setPlayT(t)
+    setIdealPlayT(idealT ?? t)
+  }, [])
 
   useEffect(() => {
     if (!analysisId) {
@@ -644,11 +650,12 @@ export function Smart3DView({
   }, [poseFrames, impactFrame, fps, idealPro, playerStroke, strikingSide, profileDominantHand])
 
   /** Skeleton overlay on Ideal + Your Shot — on so retarget mismatch is visible. Long-press Compare header to toggle. */
-  const [showDebugStick, setShowDebugStick] = useState(true)
+  // Dev-only diagnostics: the extra scrub panel under the readout changed height as poses came
+  // and went, which made the Compare layout jump. Production builds never show it.
+  const [showDebugStick, setShowDebugStick] = useState(false)
   // Gate on overlay world joints — not boneTrack.usedWorld (that can stay false when
   // the stroke window is short or hinge parsing skips frames even if world is present).
   const limited3d = Boolean(poseFrames?.length) && !poseFramesHaveWorld(poseFrames)
-
   const playMetrics = useMemo(
     () =>
       playSyncedBiomech(playT, poseFrames, idealPro?.frames, {
@@ -661,9 +668,11 @@ export function Smart3DView({
         idealStroke: idealPro?.stroke,
         youContactAt: motion.playerBones?.contactAt,
         idealContactAt: motion.idealBones?.contactAt,
+        idealT: idealPlayT,
       }),
     [
       playT,
+      idealPlayT,
       poseFrames,
       idealPro,
       impactFrame,
@@ -1502,7 +1511,7 @@ export function Smart3DView({
               idealBoneTrack={motion.idealBones}
               view={figureView}
               style={styles.compareCanvas}
-              onPlayTime={(t) => setPlayT(t)}
+              onPlayTime={onModelsPlayTime}
               poseFrames={poseFrames}
               impactFrame={impactFrame}
               fps={fps}
@@ -1519,20 +1528,36 @@ export function Smart3DView({
             />
             {playMetrics.length ? (
               <View style={styles.playMetrics} testID="smart3d-play-metrics">
+                {/* Every cell is exactly three single lines tall (label / values / diff), whatever the
+                    numbers are, so the readout can never change height and shove the figures around. */}
                 {playMetrics.map((m) => (
                   <View key={m.id} style={styles.playMetricCell}>
-                    <Text allowFontScaling={false} style={[styles.playMetricLabel, { fontFamily: theme.mediumFont }]}>
+                    <Text
+                      allowFontScaling={false}
+                      numberOfLines={1}
+                      style={[styles.playMetricLabel, { fontFamily: theme.mediumFont }]}
+                    >
                       {t(m.labelKey)}
                     </Text>
-                    <Text allowFontScaling={false} style={[styles.playMetricVals, { fontFamily: theme.mediumFont }]}>
-                      {m.you != null ? `${Math.round(m.you)}°` : '—'}
-                      {' / '}
-                      {m.ideal != null ? `${Math.round(m.ideal)}°` : '—'}
-                      {m.diff != null ? (
-                        <Text style={{ color: Math.abs(m.diff) > 12 ? HIGH : GOOD }}>
-                          {`  ${m.diff > 0 ? '+' : ''}${Math.round(m.diff)}°`}
-                        </Text>
-                      ) : null}
+                    <Text
+                      allowFontScaling={false}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                      style={[styles.playMetricVals, { fontFamily: theme.mediumFont }]}
+                    >
+                      {`${m.you != null ? Math.round(m.you) : '—'}° / ${m.ideal != null ? Math.round(m.ideal) : '—'}°`}
+                    </Text>
+                    <Text
+                      allowFontScaling={false}
+                      numberOfLines={1}
+                      style={[
+                        styles.playMetricDiff,
+                        { fontFamily: theme.mediumFont },
+                        m.diff != null ? { color: Math.abs(m.diff) > 12 ? HIGH : GOOD } : null,
+                      ]}
+                    >
+                      {m.diff != null ? `${m.diff > 0 ? '+' : ''}${Math.round(m.diff)}°` : ' '}
                     </Text>
                   </View>
                 ))}
@@ -1636,7 +1661,7 @@ export function Smart3DView({
           view={figureView}
           style={styles.overlayCanvas}
           fill
-          onPlayTime={(t) => setPlayT(t)}
+          onPlayTime={onModelsPlayTime}
           poseFrames={poseFrames}
           impactFrame={impactFrame}
           fps={fps}
@@ -2192,9 +2217,10 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255,255,255,0.12)',
   },
-  playMetricCell: { flex: 1 },
-  playMetricLabel: { color: 'rgba(255,255,255,0.55)', fontSize: 11, marginBottom: 2 },
-  playMetricVals: { color: '#FFFFFF', fontSize: 13 },
+  playMetricCell: { flex: 1, minWidth: 0, height: 54, overflow: 'hidden' },
+  playMetricLabel: { color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 14, height: 14 },
+  playMetricVals: { color: '#FFFFFF', fontSize: 13, lineHeight: 18, height: 18, fontVariant: ['tabular-nums'] },
+  playMetricDiff: { fontSize: 12, lineHeight: 16, height: 16, fontVariant: ['tabular-nums'] },
   overlayCanvas: {
     borderRadius: 20,
     borderWidth: 2,
