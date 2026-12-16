@@ -458,9 +458,57 @@ function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedP
 
   const thighLen = calib.thighLen
   const shinLen = calib.shinLen
+  /**
+   * Leg direction from the image, with the depth component limited by foreshortening: a bone of
+   * real length L whose on-screen length is l can only point sqrt(L² − l²) into the screen.
+   * Single-camera depth (MediaPipe z) is far noisier than that for a distant player — raw it
+   * swung the thighs 40-70° forward and made a standing player look like he was lunging.
+   * The sign of the depth still comes from the tracker; each bone is chained from the
+   * previous one using its own measured offset.
+   */
+  const legDir = (fromName: string, toName: string, len: number): THREE.Vector3 | null => {
+    const a = pose.joints.get(fromName)
+    const b = pose.joints.get(toName)
+    if (!a || !b) return null
+    const off = b.clone().sub(a)
+    const planar = Math.hypot(off.x, off.y)
+    const zMax = Math.max(0.12 * len, Math.sqrt(Math.max(0, len * len - planar * planar)))
+    off.z = THREE.MathUtils.clamp(off.z, -zMax, zMax)
+    return off.lengthSq() > 1e-10 ? off.normalize() : null
+  }
+  /**
+   * Keep the bone's front/back swing in the range a standing/moving player's legs actually use.
+   * Beyond the limit the angle is compressed (not cut), so motion stays continuous and the
+   * legs never snap. Forward is -z here (the flip to rig space happens afterwards).
+   */
+  const softLimit = (deg: number, lo: number, hi: number): number => {
+    const k = 0.2
+    if (deg > hi) return hi + (deg - hi) * k
+    if (deg < lo) return lo + (deg - lo) * k
+    return deg
+  }
+  const limitSagittal = (dir: THREE.Vector3, lo: number, hi: number, maxDeg = Infinity): number => {
+    const m = Math.hypot(dir.y, dir.z)
+    if (m < 1e-6) return 0
+    const a = THREE.MathUtils.radToDeg(Math.atan2(-dir.z, -dir.y))
+    const limited = Math.min(softLimit(a, lo, hi), maxDeg)
+    const r = THREE.MathUtils.degToRad(limited)
+    dir.y = -m * Math.cos(r)
+    dir.z = -m * Math.sin(r)
+    return limited
+  }
   for (const side of ['LEFT', 'RIGHT'] as const) {
-    setLen(`${side}_HIP`, `${side}_KNEE`, thighLen)
-    setLen(`${side}_KNEE`, `${side}_ANKLE`, shinLen)
+    const hip = joints.get(`${side}_HIP`)
+    const knee = joints.get(`${side}_KNEE`)
+    const ankle0 = joints.get(`${side}_ANKLE`)
+    const thighDir = hip && knee && thighLen > 1e-4 ? legDir(`${side}_HIP`, `${side}_KNEE`, thighLen) : null
+    let thighAngle = 90
+    if (thighDir) thighAngle = limitSagittal(thighDir, -20, 26)
+    if (hip && knee && thighDir) knee.copy(hip).addScaledVector(thighDir, thighLen)
+    const shinDir = knee && ankle0 && shinLen > 1e-4 ? legDir(`${side}_KNEE`, `${side}_ANKLE`, shinLen) : null
+    // a knee only bends one way: the shin never swings further forward than the thigh
+    if (shinDir) limitSagittal(shinDir, -55, 18, thighAngle)
+    if (knee && ankle0 && shinDir) ankle0.copy(knee).addScaledVector(shinDir, shinLen)
     // Keep the foot markers glued to the ankle after the shin stretch.
     const ankle = joints.get(`${side}_ANKLE`)
     if (ankle) {

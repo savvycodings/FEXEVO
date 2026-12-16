@@ -46,6 +46,12 @@ const RIGID_SEGMENTS: Array<[string, string]> = [
 ]
 
 const SMOOTH_SIGMA_STEPS = 1.25
+/**
+ * Clips with no metric world joints (image-only) carry far more frame-to-frame noise: a small
+ * pixel error is amplified into limb depth / knee angle. Smooth those harder (still well under
+ * a swing's duration, so contact and follow-through keep their shape).
+ */
+const SMOOTH_SIGMA_STEPS_IMAGE_ONLY = 2.5
 const MIN_CONF = 0.02
 
 function median(values: number[]): number {
@@ -110,10 +116,14 @@ function buildConfidence(frames: PoseFrameRow[]): Array<Map<string, number>> {
   return conf
 }
 
-function smoothTracks(frames: PoseFrameRow[], conf: Array<Map<string, number>>): PoseFrameRow[] {
+function smoothTracks(
+  frames: PoseFrameRow[],
+  conf: Array<Map<string, number>>,
+  sigmaSteps: number = SMOOTH_SIGMA_STEPS
+): PoseFrameRow[] {
   // Capped in source frames: a clip sampled every Nth frame must not be blurred over N frames
   // (that would flatten the swing itself).
-  const sigma = SMOOTH_SIGMA_STEPS * Math.min(2, medianFrameStep(frames))
+  const sigma = sigmaSteps * Math.min(2, medianFrameStep(frames))
   const reach = sigma * 2.6
   return frames.map((row, i) => {
     const landmarks: PoseFrameRow['landmarks'] = {}
@@ -356,7 +366,9 @@ export function refinePoseFrames(frames: PoseFrameRow[]): PoseFrameRow[] {
   try {
     const sorted = [...frames].sort((a, b) => a.frame - b.frame)
     const conf = buildConfidence(sorted)
-    out = smoothTracks(sorted, conf)
+    const worldRows = sorted.filter((r) => r.world && Object.keys(r.world).length >= 8).length
+    const imageOnly = worldRows < sorted.length * 0.5
+    out = smoothTracks(sorted, conf, imageOnly ? SMOOTH_SIGMA_STEPS_IMAGE_ONLY : SMOOTH_SIGMA_STEPS)
     const aspect = estimateImageAspect(out)
     if (aspect != null) out = refineLimbDirections(out, aspect)
     const withWorld = out.filter((r) => r.world && Object.keys(r.world).length >= 8).length
@@ -370,3 +382,4 @@ export function refinePoseFrames(frames: PoseFrameRow[]): PoseFrameRow[] {
   cache.set(frames, out)
   return out
 }
+
