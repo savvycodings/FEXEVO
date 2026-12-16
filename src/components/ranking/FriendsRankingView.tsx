@@ -1,5 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { useFocusEffect } from '@react-navigation/native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../../context'
@@ -91,6 +92,17 @@ export function FriendsRankingView({
   }, [scope, friendsOnly, debounced, reloadTick])
 
   const retry = useCallback(() => setReloadTick((n) => n + 1), [])
+  const rankingFocused = useRef(false)
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!rankingFocused.current) {
+        rankingFocused.current = true
+        return
+      }
+      setReloadTick((n) => n + 1)
+    }, []),
+  )
 
   const filterDisabled = scope === 'country'
   const filterActive = friendsOnly && !filterDisabled

@@ -143,7 +143,7 @@ export function FriendActionButton({ userId, name }: { userId: string; name: str
 
 const styles = StyleSheet.create({
   /** Sits in a ProfileActionRow; the error line shows under the button. */
-  wrap: {},
+  wrap: { alignSelf: 'stretch' },
   btnOutline: SECONDARY_BUTTON,
   label: { fontSize: 15, color: '#FFFFFF' },
   error: { marginTop: 6, fontSize: 13, color: UI.error },

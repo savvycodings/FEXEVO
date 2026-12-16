@@ -163,6 +163,12 @@ export async function unfriend(userId: string): Promise<void> {
 export type RelationshipStatus = 'none' | 'outgoing_pending' | 'incoming_pending' | 'friends'
 export type Relationship = { status: RelationshipStatus; requestId: string | null; mutual: MutualFriends }
 
+/** Accepted friend count for a player profile. 0 on error. */
+export async function fetchFriendCount(userId: string): Promise<number> {
+  const body = await call<{ count?: number }>(`/friends/count/${encodeURIComponent(userId)}`).catch(() => null)
+  return Math.max(0, Number(body?.count) || 0)
+}
+
 export async function fetchRelationship(userId: string): Promise<Relationship> {
   const body = await call<{ status: RelationshipStatus; requestId?: string; mutual?: RawMutual }>(
     `/friends/relationship/${encodeURIComponent(userId)}`,

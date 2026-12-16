@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useState, type ReactNode } from 'react'
 import { Image, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions, type ImageSourcePropType } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { ThemeContext } from '../context'
-import { CARD_GLOW, UI } from './ui'
+import { UI } from './ui'
 import { DEFAULT_PROFILE_PICTURE, profileImageSource } from '../lib/defaultProfilePicture'
 import { fitChipCount } from '../lib/coachSpecialties'
 import { TierShield } from './TierShield'
@@ -158,33 +158,43 @@ export function PersonCard({
   )
 
   return (
-    <TouchableOpacity
-      style={coach ? styles.coachCard : styles.card}
-      activeOpacity={0.88}
-      onPress={onPress}
-      disabled={!onPress}
-      testID={testID}
-      accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={name}
-    >
-      {coach ? (
-        <>
-          <View style={styles.coachTop}>{identity}</View>
-          {tier ? <TierShield tier={tier} width={narrow ? COACH_SHIELD_NARROW : COACH_SHIELD} /> : null}
-          {action ?? (onPress ? <Ionicons name="chevron-forward" size={22} color={COACH_MUTED} /> : null)}
-        </>
-      ) : (
-        <>
-          {identity}
-          {tier ? <TierShield tier={tier} width={46} /> : null}
-          {onPress ? <Ionicons name="chevron-forward" size={20} color={UI.textMuted} /> : null}
-        </>
-      )}
-    </TouchableOpacity>
+    // Outer halo sits on a rounded opaque shell. Combining it with the inset glow on one
+    // Android view paints a rectangular shadow at the card corners on device.
+    <View style={coach ? styles.coachShell : styles.cardShell}>
+      <TouchableOpacity
+        style={coach ? styles.coachCard : styles.card}
+        activeOpacity={0.88}
+        onPress={onPress}
+        disabled={!onPress}
+        testID={testID}
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={name}
+      >
+        {coach ? (
+          <>
+            <View style={styles.coachTop}>{identity}</View>
+            {tier ? <TierShield tier={tier} width={narrow ? COACH_SHIELD_NARROW : COACH_SHIELD} /> : null}
+            {action ?? (onPress ? <Ionicons name="chevron-forward" size={22} color={COACH_MUTED} /> : null)}
+          </>
+        ) : (
+          <>
+            {identity}
+            {tier ? <TierShield tier={tier} width={46} /> : null}
+            {onPress ? <Ionicons name="chevron-forward" size={20} color={UI.textMuted} /> : null}
+          </>
+        )}
+      </TouchableOpacity>
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
+  cardShell: {
+    borderRadius: UI.radiusCard,
+    backgroundColor: UI.cardBg,
+    overflow: 'visible',
+    boxShadow: '0px 0px 20px 0px #0048FF33',
+  },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -195,7 +205,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: UI.cardBorder,
     backgroundColor: UI.cardBg,
-    ...CARD_GLOW,
+    overflow: 'hidden',
+    boxShadow: '0px 0px 30px 0px #0048FF80 inset',
+  },
+  coachShell: {
+    borderRadius: 20,
+    backgroundColor: '#030A17',
+    overflow: 'visible',
+    boxShadow: '0px 0px 20px 0px rgba(0, 72, 255, 0.20)',
   },
   coachCard: {
     flexDirection: 'row',
@@ -207,7 +224,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#07256D',
     backgroundColor: '#030A17',
-    boxShadow: '0px 0px 20px 0px rgba(0, 72, 255, 0.20), 0px 0px 30px 0px rgba(0, 72, 255, 0.50) inset',
+    overflow: 'hidden',
+    boxShadow: '0px 0px 30px 0px rgba(0, 72, 255, 0.50) inset',
   },
   coachTop: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
   textCol: { flex: 1, minWidth: 0 },

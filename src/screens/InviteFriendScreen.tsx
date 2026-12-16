@@ -292,11 +292,17 @@ export function InviteFriendScreen() {
     navigation.setParams({ acceptedRequestId: undefined, removedRequestId: undefined, friendsView: undefined });
   }, [acceptedParam, removedParam, viewParam, navigation, refreshFriends]);
 
-  // Requests (and the badge) refresh whenever the screen gains focus.
+  // Requests (and the badge) refresh whenever the screen gains focus, then poll while it stays open.
+  // Friends reload on focus too, so an accept made on a profile shows up in My Friends and search.
   useFocusEffect(
     useCallback(() => {
       void loadRequests();
-    }, [loadRequests]),
+      refreshFriends();
+      const timer = setInterval(() => {
+        void loadRequests();
+      }, 3000);
+      return () => clearInterval(timer);
+    }, [loadRequests, refreshFriends]),
   );
 
   const sortedRequests = useMemo(() => {

@@ -1,4 +1,4 @@
-import React, { useContext, useMemo, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -14,6 +14,11 @@ import { LocalSvgAsset } from './LocalSvgAsset'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { DualRingGauge } from './DualRingGauge'
+import { useFocusEffect } from '@react-navigation/native'
+import { authClient } from '../lib/auth-client'
+import { fetchFollowState } from '../lib/followsApi'
+import { fetchFriendCount } from '../lib/friendsApi'
+import { formatCount } from '../lib/formatCount'
 
 const SCORE_BG = require('../../assets/aicoach/scorepng.png')
 const SMALL_SHIELD_CAP_REF_WIN_W = 430
@@ -25,6 +30,7 @@ export type ProfileHeroPlayerOverride = {
   imageUri?: string | null
   areaLocation?: string | null
   score?: number | null
+  userId?: string | null
 }
 
 type Props = {
@@ -48,6 +54,8 @@ type Props = {
   youPageLayout?: boolean
   /** Override You-layout score X nudge (default 14). Lower = further left. */
   scoreNudgeRight?: number
+  /** Players show a Friends count. Coaches keep Following / Followers. */
+  statsMode?: 'friends' | 'follow'
 }
 
 const YOU_SHARE_SLOT_MIN = 36
@@ -70,16 +78,54 @@ export function ProfileHeroScoreBlock({
   ratingUserId,
   youPageLayout = false,
   scoreNudgeRight,
+  statsMode,
 }: Props) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const { width: winW } = useWindowDimensions()
-  const { profileName, profileImageUri, overallPillarScore, profileAreaLocation } = useSessionData()
+  const { profileName, profileImageUri, overallPillarScore, profileAreaLocation, viewerIsCoach } =
+    useSessionData()
+  const { data: session } = authClient.useSession()
+  const selfId = (session as { user?: { id?: string } } | null)?.user?.id ?? null
   const [rowWidth, setRowWidth] = useState(0)
+  const [followingCount, setFollowingCount] = useState(0)
+  const [followerCount, setFollowerCount] = useState(0)
+  const [friendCount, setFriendCount] = useState(0)
+  const socialMode = statsMode ?? (playerOverride ? 'friends' : viewerIsCoach ? 'follow' : 'friends')
 
   const displayName = playerOverride?.name?.trim() || profileName?.trim() || ''
   const displayImageUri = playerOverride?.imageUri ?? profileImageUri
   const displayAreaLocation = playerOverride?.areaLocation ?? profileAreaLocation
+  const followUserId = playerOverride
+    ? playerOverride.userId || ratingUserId || null
+    : ratingUserId || selfId
+
+  const loadSocialCounts = useCallback(() => {
+    if (!followUserId) {
+      setFollowingCount(0)
+      setFollowerCount(0)
+      setFriendCount(0)
+      return
+    }
+    if (socialMode === 'friends') {
+      void fetchFriendCount(followUserId).then(setFriendCount)
+      return
+    }
+    void fetchFollowState('coach', followUserId).then((state) => {
+      setFollowingCount(state?.followingCount ?? 0)
+      setFollowerCount(state?.followerCount ?? 0)
+    })
+  }, [followUserId, socialMode])
+
+  useEffect(() => {
+    loadSocialCounts()
+  }, [loadSocialCounts])
+
+  useFocusEffect(
+    useCallback(() => {
+      loadSocialCounts()
+    }, [loadSocialCounts]),
+  )
   const displayScore = playerOverride
     ? playerOverride.score != null
       ? playerOverride.score
@@ -156,34 +202,53 @@ export function ProfileHeroScoreBlock({
           </Text>
         </View>
         <View style={styles.scoreStatsRow}>
-          <View style={styles.scoreStatCol}>
-            <Text
-              allowFontScaling={false}
-              style={[styles.scoreStatNumber, { fontFamily: theme.semiBoldFont }]}
-            >
-              0
-            </Text>
-            <Text
-              allowFontScaling={false}
-              style={[styles.scoreStatLabel, { fontFamily: theme.regularFont }]}
-            >
-              {t('common.following')}
-            </Text>
-          </View>
-          <View style={styles.scoreStatCol}>
-            <Text
-              allowFontScaling={false}
-              style={[styles.scoreStatNumber, { fontFamily: theme.semiBoldFont }]}
-            >
-              0
-            </Text>
-            <Text
-              allowFontScaling={false}
-              style={[styles.scoreStatLabel, { fontFamily: theme.regularFont }]}
-            >
-              {t('common.followers')}
-            </Text>
-          </View>
+          {socialMode === 'friends' ? (
+            <View style={styles.scoreStatCol}>
+              <Text
+                allowFontScaling={false}
+                style={[styles.scoreStatNumber, { fontFamily: theme.semiBoldFont }]}
+              >
+                {formatCount(friendCount)}
+              </Text>
+              <Text
+                allowFontScaling={false}
+                style={[styles.scoreStatLabel, { fontFamily: theme.regularFont }]}
+              >
+                {t('friends.friends')}
+              </Text>
+            </View>
+          ) : (
+            <>
+              <View style={styles.scoreStatCol}>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.scoreStatNumber, { fontFamily: theme.semiBoldFont }]}
+                >
+                  {formatCount(followingCount)}
+                </Text>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.scoreStatLabel, { fontFamily: theme.regularFont }]}
+                >
+                  {t('common.following')}
+                </Text>
+              </View>
+              <View style={styles.scoreStatCol}>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.scoreStatNumber, { fontFamily: theme.semiBoldFont }]}
+                >
+                  {formatCount(followerCount)}
+                </Text>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.scoreStatLabel, { fontFamily: theme.regularFont }]}
+                >
+                  {t('common.followers')}
+                </Text>
+              </View>
+            </>
+          )}
         </View>
       </View>
     </View>
@@ -277,23 +342,36 @@ export function ProfileHeroScoreBlock({
               </View>
             </View>
             <View style={styles.youFollowRow}>
-              <View style={styles.youFollowCol}>
-                <Text allowFontScaling={false} style={[styles.youFollowNum, { fontFamily: theme.semiBoldFont }]}>
-                  0
-                </Text>
-                <Text allowFontScaling={false} style={[styles.youFollowLabel, { fontFamily: theme.regularFont }]}>
-                  {t('common.following')}
-                </Text>
-              </View>
-              <View style={styles.youFollowDivider} />
-              <View style={styles.youFollowCol}>
-                <Text allowFontScaling={false} style={[styles.youFollowNum, { fontFamily: theme.semiBoldFont }]}>
-                  0
-                </Text>
-                <Text allowFontScaling={false} style={[styles.youFollowLabel, { fontFamily: theme.regularFont }]}>
-                  {t('common.followers')}
-                </Text>
-              </View>
+              {socialMode === 'friends' ? (
+                <View style={styles.youFriendsTile}>
+                  <Text allowFontScaling={false} style={[styles.youFriendsNum, { fontFamily: theme.semiBoldFont }]}>
+                    {formatCount(friendCount)}
+                  </Text>
+                  <Text allowFontScaling={false} style={[styles.youFriendsLabel, { fontFamily: theme.mediumFont }]}>
+                    {t('friends.friends')}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.youFollowCol}>
+                    <Text allowFontScaling={false} style={[styles.youFollowNum, { fontFamily: theme.semiBoldFont }]}>
+                      {formatCount(followingCount)}
+                    </Text>
+                    <Text allowFontScaling={false} style={[styles.youFollowLabel, { fontFamily: theme.regularFont }]}>
+                      {t('common.following')}
+                    </Text>
+                  </View>
+                  <View style={styles.youFollowDivider} />
+                  <View style={styles.youFollowCol}>
+                    <Text allowFontScaling={false} style={[styles.youFollowNum, { fontFamily: theme.semiBoldFont }]}>
+                      {formatCount(followerCount)}
+                    </Text>
+                    <Text allowFontScaling={false} style={[styles.youFollowLabel, { fontFamily: theme.regularFont }]}>
+                      {t('common.followers')}
+                    </Text>
+                  </View>
+                </>
+              )}
             </View>
           </View>
         ) : showScoreCard ? (
@@ -446,6 +524,32 @@ const styles = StyleSheet.create({
   youFollowRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    marginTop: 8,
+  },
+  youFriendsTile: {
+    alignSelf: 'stretch',
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#07256D',
+    backgroundColor: '#041641',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    boxShadow: '0px 0px 16px 0px #0048FF40 inset',
+  },
+  youFriendsNum: {
+    fontSize: 20,
+    color: '#FFFFFF',
+    lineHeight: 24,
+  },
+  youFriendsLabel: {
+    fontSize: 14,
+    color: '#86A7D2',
   },
   youFollowCol: { flex: 1, alignItems: 'center' },
   youFollowNum: {

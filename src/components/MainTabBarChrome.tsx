@@ -57,6 +57,7 @@ export function MainTabBarChrome({ activeTab }: Props) {
         bar: {
           position: "relative",
           overflow: "hidden",
+          marginTop: "auto",
           height: tabBarHeight,
           paddingTop: 8,
           paddingBottom: tabBarBottomPad,

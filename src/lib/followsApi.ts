@@ -1,12 +1,12 @@
 import { authClient } from './auth-client'
 
 /** Follow targets the backend accepts (`/follows/:targetType/:targetId`). */
-export type FollowTargetType = 'coach' | 'country'
+export type FollowTargetType = 'coach' | 'country' | 'player'
 
 export type FollowState = {
   following: boolean
   followerCount: number
-  /** Present for coach targets: how many people/countries that coach follows. */
+  /** Present for coach and player targets: how many people/countries that user follows. */
   followingCount?: number
 }
 export type MyFollows = { coaches: string[]; countries: string[] }
@@ -87,12 +87,12 @@ async function write(method: 'PUT' | 'DELETE', type: FollowTargetType, id: strin
   throw new Error(fromBody || (method === 'PUT' ? 'Follow failed' : 'Unfollow failed'))
 }
 
-/** Follow a coach or country. Throws on failure. */
+/** Follow a coach, player, or country. Throws on failure. */
 export function followTarget(type: FollowTargetType, id: string): Promise<FollowState> {
   return write('PUT', type, id)
 }
 
-/** Unfollow a coach or country. Throws on failure. */
+/** Unfollow a coach, player, or country. Throws on failure. */
 export function unfollowTarget(type: FollowTargetType, id: string): Promise<FollowState> {
   return write('DELETE', type, id)
 }

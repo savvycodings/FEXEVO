@@ -40,13 +40,26 @@ function profileImageToAbsoluteUri(raw: string | null | undefined): string | nul
   return `${DOMAIN.replace(/\/+$/, '')}${rel}`
 }
 
-function deriveOverallPillarScore(rows: RatingCategoryRow[]): number | null {
+function roundScore(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null
+  return Math.round(Math.max(0, Math.min(100, v)))
+}
+
+/** Headline rating: average of completed shots, not empty pillars counted as zero. */
+function deriveOverallPillarScore(
+  rows: RatingCategoryRow[],
+  overall?: { thisWeek?: number | null; lastWeek?: number | null } | null,
+): number | null {
+  const thisWeek = roundScore(overall?.thisWeek)
+  if (thisWeek != null) return thisWeek
+  const lastWeek = roundScore(overall?.lastWeek)
+  if (lastWeek != null) return lastWeek
   const ids = ['save_return', 'ground_strokes', 'net_play', 'defence_glass', 'overhead'] as const
-  const values = ids
-    .map((id) => rows.find((r) => r.id === id)?.thisWeek)
-    .filter((v): v is number => typeof v === 'number')
-    .map((v) => Math.round(Math.max(0, Math.min(100, v))))
-  return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null
+  const rated = ids
+    .map((id) => rows.find((r) => r.id === id))
+    .filter((r): r is RatingCategoryRow => !!r && ((r.thisWeekCount ?? 0) > 0 || r.thisWeek > 0))
+    .map((r) => Math.round(Math.max(0, Math.min(100, r.thisWeek))))
+  return rated.length ? Math.round(rated.reduce((a, b) => a + b, 0) / rated.length) : null
 }
 
 type CoachStudentRole = 'none' | 'coach' | 'student'
@@ -223,7 +236,7 @@ export function SessionDataProvider({
         }
       } else if (Array.isArray(body?.categories)) {
         setRatingCategories(body.categories)
-        setOverallPillarScore(deriveOverallPillarScore(body.categories))
+        setOverallPillarScore(deriveOverallPillarScore(body.categories, body.overall))
         lastRatingOkAt.current = Date.now()
         if (silent) setRatingError(null)
       } else {

@@ -20,6 +20,7 @@ import { mapApiToMetrics, ProfileRatingDashboard } from '../components/ProfileRa
 import { ScoreRing } from './progress/ScoreRing'
 import { ProgressLineChart } from './progress/ProgressLineChart'
 import { UI } from '../components/ui'
+import { authClient } from '../lib/auth-client'
 import { getDemoFriend, isDemoFriendId } from '../lib/demoFriends'
 import {
   fetchPlayerOverallScore,
@@ -46,26 +47,41 @@ export function FriendCompareScreen() {
     overallPillarScore,
     ratingCategories,
   } = useSessionData()
+  const { data: session } = authClient.useSession()
+  const viewerId = (session as { user?: { id?: string } } | null)?.user?.id ?? null
 
   const { friendUserId, friendName, friendImageUri, friendAreaLocation } = route.params
   const demo = isDemoFriendId(friendUserId) ? getDemoFriend(friendUserId) : undefined
 
-  const myScore = overallPillarScore ?? 54
+  const [myFetchedScore, setMyFetchedScore] = useState<number | null>(null)
+  const myScore = myFetchedScore ?? overallPillarScore
   const myMetrics = useMemo(
     () => mapApiToMetrics(ratingCategories ?? []),
     [ratingCategories],
   )
   const myTrend = useMemo(() => {
-    const base = Math.max(20, myScore - 18)
-    return [0, 1, 2, 3, 4, 5, 6].map((i) => Math.round(base + ((myScore - base) * i) / 6))
+    const end = myScore ?? 0
+    const base = Math.max(20, end - 18)
+    return [0, 1, 2, 3, 4, 5, 6].map((i) => Math.round(base + ((end - base) * i) / 6))
   }, [myScore])
 
   const [theirScore, setTheirScore] = useState<number | null>(demo?.scores.overall ?? null)
   const [theirMetrics, setTheirMetrics] = useState(() =>
     mapApiToMetrics(demo?.scores.categories ?? []),
   )
-  const [theirTrend, setTheirTrend] = useState<number[]>(demo?.scores.trend ?? myTrend)
+  const [theirTrend, setTheirTrend] = useState<number[]>(demo?.scores.trend ?? [])
   const [loading, setLoading] = useState(!demo)
+
+  useEffect(() => {
+    if (!viewerId) return
+    let cancelled = false
+    void fetchPlayerOverallScore(viewerId).then((score) => {
+      if (!cancelled) setMyFetchedScore(score)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [viewerId])
 
   useEffect(() => {
     if (demo) {
@@ -86,7 +102,7 @@ export function FriendCompareScreen() {
         if (cancelled) return
         setTheirScore(overall)
         setTheirMetrics(mapApiToMetrics(cats))
-        const end = overall ?? 60
+        const end = overall ?? 0
         const start = Math.max(20, end - 16)
         setTheirTrend([0, 1, 2, 3, 4, 5, 6].map((i) => Math.round(start + ((end - start) * i) / 6)))
       } finally {
@@ -98,8 +114,9 @@ export function FriendCompareScreen() {
     }
   }, [demo, friendUserId])
 
-  const theirDisplay = theirScore ?? 60
-  const delta = theirDisplay - myScore
+  const theirDisplay = theirScore ?? 0
+  const myDisplay = myScore ?? 0
+  const delta = theirDisplay - myDisplay
   const chartW = Math.max(280, winW - 40)
 
   return (
@@ -138,7 +155,9 @@ export function FriendCompareScreen() {
                 imageUri: friendImageUri,
                 areaLocation: friendAreaLocation,
                 score: theirDisplay,
+                userId: friendUserId,
               }}
+              ratingUserId={demo ? undefined : friendUserId}
               showScoreCard
               marginBottom={12}
             />
@@ -172,7 +191,7 @@ export function FriendCompareScreen() {
               </View>
               <View style={styles.vsCol}>
                 <ScoreRing
-                  score={myScore}
+                  score={myDisplay}
                   size={96}
                   numberFont={theme.semiBoldFont}
                   labelFont={theme.regularFont}
@@ -192,8 +211,10 @@ export function FriendCompareScreen() {
                 name: profileName?.trim() || t('inviteExtra.friendsSpillYou'),
                 imageUri: profileImageUri,
                 areaLocation: profileAreaLocation,
-                score: myScore,
+                score: myDisplay,
+                userId: viewerId,
               }}
+              ratingUserId={viewerId ?? undefined}
               showScoreCard
               marginBottom={16}
             />

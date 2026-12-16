@@ -233,7 +233,7 @@ export const esExtended = {
   },
   you: {
     overallRating: "Valoración general",
-    overallRatingHint: "Basada en todos tus golpes analizados (volea, saque, bandeja, remate, etc.)",
+    overallRatingHint: "Basada en todos tus golpes analizados",
     aiInsightTitle: "INSIGHT IA",
     insightGained:
       "Tu {{pillar}} subió <highlight>{{highlight}}</highlight> esta semana",

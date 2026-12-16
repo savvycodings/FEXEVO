@@ -96,6 +96,9 @@ const styles = StyleSheet.create({
   glowShell: {
     marginTop: 14,
     borderRadius: UI.radiusCard,
+    // Opaque fill so Android boxShadow follows the rounded card, not a transparent rectangle.
+    backgroundColor: PG.cardTop,
+    overflow: 'visible',
     // Outer halo only — must not share a view with overflow:'hidden' / inset glow.
     boxShadow: '0px 0px 20px 0px #0048FF33',
   },
