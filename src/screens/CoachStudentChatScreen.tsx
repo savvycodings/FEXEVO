@@ -107,6 +107,29 @@ function unwrapFetchBody(res: unknown): Record<string, unknown> {
   return ((res as { data?: unknown })?.data ?? res) as Record<string, unknown>
 }
 
+/**
+ * Readable text for a failed fetch, or null when the response is fine.
+ * The auth client hands back failures as `{ data: null, error: { status, statusText, error } }`
+ * (an object), so `String(body.error)` printed "[object Object]". A 403 / "Not friends" from the
+ * friend-chat API means the friend request hasn't been accepted yet.
+ */
+function fetchErrorText(body: Record<string, unknown>, notFriendsText: string | null): string | null {
+  const err = body?.error
+  if (err == null || err === false || err === '') return null
+  let status: number | undefined
+  let message = ''
+  if (typeof err === 'string') {
+    message = err
+  } else if (typeof err === 'object') {
+    const e = err as { status?: unknown; error?: unknown; message?: unknown; statusText?: unknown }
+    if (typeof e.status === 'number') status = e.status
+    const raw = [e.error, e.message, e.statusText].find((v) => typeof v === 'string' && v.trim())
+    message = typeof raw === 'string' ? raw : ''
+  }
+  if (notFriendsText && (status === 403 || /not friends/i.test(message))) return notFriendsText
+  return message.trim() || 'Something went wrong. Please try again.'
+}
+
 function normalizeMessage(raw: Record<string, unknown>): ChatRow | null {
   const id = typeof raw.id === 'string' ? raw.id : null
   const senderUserId = typeof raw.senderUserId === 'string' ? raw.senderUserId : null
@@ -308,8 +331,10 @@ export function CoachStudentChatScreen() {
           body: JSON.stringify({ online }),
         })
         const body = unwrapFetchBody(res)
-        if (body.error) {
-          Alert.alert(t('coachChat.presenceFailed'), String(body.error))
+        // Your own status: friendship has nothing to do with it, so no "not friends" wording here.
+        const presenceError = fetchErrorText(body, null)
+        if (presenceError) {
+          Alert.alert(t('coachChat.presenceFailed'), presenceError)
           return
         }
         setMyOnline(online)
@@ -398,7 +423,8 @@ export function CoachStudentChatScreen() {
         body: form,
       })
       const body = unwrapFetchBody(res)
-      if (body.error) throw new Error(String(body.error))
+      const uploadError = fetchErrorText(body, isFriendChat ? t('coachChat.notFriendsYet') : null)
+      if (uploadError) throw new Error(uploadError)
       const url = typeof body.url === 'string' ? body.url.trim() : ''
       const mediaType =
         body.mediaType === 'video' || body.mediaType === 'image'
@@ -407,7 +433,7 @@ export function CoachStudentChatScreen() {
       if (!url) throw new Error(t('coachChat.attachFailed'))
       return { url, mediaType }
     },
-    [chatApiBase, peerUserId, t]
+    [chatApiBase, peerUserId, isFriendChat, t]
   )
 
   const onSend = useCallback(async () => {
@@ -433,8 +459,9 @@ export function CoachStudentChatScreen() {
         }),
       })
       const body = unwrapFetchBody(res)
-      if (body.error) {
-        Alert.alert(t('coachFlow.sendFailed'), String(body.error))
+      const sendError = fetchErrorText(body, isFriendChat ? t('coachChat.notFriendsYet') : null)
+      if (sendError) {
+        Alert.alert(t('coachFlow.sendFailed'), sendError)
         return
       }
       const msgRaw = body.message
@@ -458,7 +485,7 @@ export function CoachStudentChatScreen() {
     } finally {
       setSending(false)
     }
-  }, [chatApiBase, draft, pendingAttachment, sending, peerUserId, fetchMessages, uploadPendingMedia, t])
+  }, [chatApiBase, draft, pendingAttachment, sending, peerUserId, isFriendChat, fetchMessages, uploadPendingMedia, t])
 
   const subtitle = isFriendChat
     ? peerLocation?.trim() || t('coachChat.friendPlayer')

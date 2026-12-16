@@ -457,6 +457,7 @@ export const enExtended = {
     photoPermissionTitle: "Photo library access",
     photoPermissionBody: "Allow photo library access to attach images or videos to your message.",
     attachFailed: "Could not attach media. Please try again.",
+    notFriendsYet: "You're not friends with this person yet.",
     removeAttachment: "Remove attachment",
     photo: "Photo",
     video: "Video",

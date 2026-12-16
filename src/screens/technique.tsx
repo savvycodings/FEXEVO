@@ -1619,6 +1619,30 @@ export function Technique() {
     }
   }
 
+  /**
+   * Open the photo library for a video. Videos that live only in iCloud (offloaded by "Optimise
+   * iPhone Storage", or still syncing) can't be copied by the fast original-file path, which
+   * refuses to download: iOS reports PHPhotosErrorDomain 3164 (network access required) / 3169.
+   * Re-open the picker with an export preset instead, which makes iOS download the video first.
+   */
+  async function pickLibraryVideo(): Promise<ImagePicker.ImagePickerResult> {
+    try {
+      return await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (Platform.OS !== 'ios' || !/PHPhotosErrorDomain.*(3164|3169)|\b(3164|3169)\b/.test(msg)) throw err
+      await new Promise<void>((resolve) =>
+        Alert.alert(t('technique.icloudVideoTitle'), t('technique.icloudVideoBody'), [
+          { text: t('commonAlerts.ok'), onPress: () => resolve() },
+        ]),
+      )
+      return await ImagePicker.launchImageLibraryAsync({
+        ...VIDEO_LIBRARY_PICKER_OPTIONS,
+        videoExportPreset: ImagePicker.VideoExportPreset.HighestQuality,
+      })
+    }
+  }
+
   /** Hand a picked asset to the uploader, or say why we can't. */
   async function handlePickedAsset(
     result: ImagePicker.ImagePickerResult,
@@ -1656,7 +1680,7 @@ export function Technique() {
         return
       }
       if (!(await ensureLibraryAccess())) return
-      await handlePickedAsset(await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS))
+      await handlePickedAsset(await pickLibraryVideo())
     })
   }
 
@@ -1679,7 +1703,7 @@ export function Technique() {
   async function pickFromGallery() {
     await runPicker(async () => {
       if (!(await ensureLibraryAccess())) return
-      await handlePickedAsset(await ImagePicker.launchImageLibraryAsync(VIDEO_LIBRARY_PICKER_OPTIONS))
+      await handlePickedAsset(await pickLibraryVideo())
     })
   }
 

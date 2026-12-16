@@ -36,12 +36,20 @@ export function FriendsSpillCarousel({ friends, onPressFriend, onPressDiscover, 
     // Outer shell holds the soft halo; inner keeps inset glow + clip.
     // Putting both boxShadows on one rounded view bleeds bright blue pips at the corners on iOS.
     <View style={styles.glowShell} testID="friends-spill">
-      <LinearGradient
-        colors={[PG.cardTop, PG.cardBottom]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        style={styles.wrap}
-      >
+      {/*
+        The rounded clip is a plain View; the gradient is a square child inside it. On iOS a
+        LinearGradient that is itself rounded + overflow:hidden + inset-shadowed does not clip its
+        gradient layer, so the light top corners showed through as sharp squares.
+      */}
+      <View style={styles.wrap}>
+        <LinearGradient
+          colors={[PG.cardTop, PG.cardBottom]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <View style={styles.insetGlow} pointerEvents="none" />
         <View style={styles.header}>
           <Text allowFontScaling={false} style={[styles.title, { fontFamily: theme.semiBoldFont }]}>
             {t('inviteExtra.friendsSpillTitle')}
@@ -87,7 +95,7 @@ export function FriendsSpillCarousel({ friends, onPressFriend, onPressDiscover, 
             </View>
           </TouchableOpacity>
         </View>
-      </LinearGradient>
+      </View>
     </View>
   )
 }
@@ -108,8 +116,14 @@ const styles = StyleSheet.create({
     borderColor: UI.cardBorder,
     paddingTop: 12,
     paddingBottom: 14,
+    // Opaque base + clip: nothing inside can paint outside the rounded corners.
+    backgroundColor: PG.cardTop,
     overflow: 'hidden',
-    // Inset glow only (CARD_GLOW's inner half).
+  },
+  /** Inset glow (CARD_GLOW's inner half) on its own layer, above the gradient, below the content. */
+  insetGlow: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: UI.radiusCard,
     boxShadow: '0px 0px 30px 0px #0048FF80 inset',
   },
   header: {
