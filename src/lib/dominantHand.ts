@@ -53,12 +53,15 @@ function impactWeight(frame: PoseFrameRow, impactFrame?: number | null): number 
   return 1 + Math.exp(-dist / 8)
 }
 
+/** Share of weighted frame votes the clip needs to overrule the player's profile hand. */
+const STRONG_HAND_SHARE = 0.85
+
 /**
  * Which hand holds the racket **in this shot**:
- * 1) YOLO `racket_hand` votes (strongest)
- * 2) closer wrist to racket bbox (only one side scores per frame)
- * 3) profile dominant hand
- * 4) fallback
+ * 1) profile dominant hand, unless the clip's wrist/racket votes overwhelmingly disagree
+ * 2) YOLO `racket_hand` votes (when there is no profile hand)
+ * 3) closer wrist to racket bbox (only one side scores per frame)
+ * 4) fallback (right)
  */
 export function strikingSideFromShot(
   frames: PoseFrameRow[] | undefined,
@@ -75,8 +78,16 @@ export function strikingSideFromShot(
     if (f.racket_hand === 'left') labelL += w
     if (f.racket_hand === 'right') labelR += w
   }
+  const profileSide = parseDominantHand(profileHand)
   if (labelL + labelR > 0) {
-    return labelR >= labelL ? 'RIGHT' : 'LEFT'
+    const winner: 'LEFT' | 'RIGHT' = labelR >= labelL ? 'RIGHT' : 'LEFT'
+    if (!profileSide) return winner
+    // The per-frame label is only "which wrist is nearer the racket box", which is a coin
+    // flip in side-on clips (both wrists overlap). Trust the player's profile hand unless
+    // the clip overwhelmingly says otherwise.
+    const share = Math.max(labelL, labelR) / (labelL + labelR)
+    const profileAsSide: 'LEFT' | 'RIGHT' = profileSide === 'left' ? 'LEFT' : 'RIGHT'
+    return winner !== profileAsSide && share >= STRONG_HAND_SHARE ? winner : profileAsSide
   }
 
   let geoL = 0
@@ -90,7 +101,11 @@ export function strikingSideFromShot(
     else if (dR != null) geoR += w
   }
   if (geoL + geoR > 0) {
-    return geoR >= geoL ? 'RIGHT' : 'LEFT'
+    const winner: 'LEFT' | 'RIGHT' = geoR >= geoL ? 'RIGHT' : 'LEFT'
+    if (!profileSide) return winner
+    const share = Math.max(geoL, geoR) / (geoL + geoR)
+    const profileAsSide: 'LEFT' | 'RIGHT' = profileSide === 'left' ? 'LEFT' : 'RIGHT'
+    return winner !== profileAsSide && share >= STRONG_HAND_SHARE ? winner : profileAsSide
   }
 
   return strikingSideFromProfile(profileHand, fallback)

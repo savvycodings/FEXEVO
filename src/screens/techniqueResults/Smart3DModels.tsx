@@ -28,6 +28,7 @@ import { formatBiomechQa, measureBiomech } from './smart3dBiomechMetrics'
 import { applyIkRetarget, sampleStickFromBones } from './smart3dIk'
 import { refinePoseFrames } from './smart3dPoseRefine'
 import { bodyYawFromStick, meanAngle } from './smart3dFacing'
+import { applyRacketGrip } from './smart3dGrip'
 import { Smart3DDebugStick } from './smart3dDebugStick'
 import {
   alignPoseFrameHybrid,
@@ -266,6 +267,13 @@ function Figure({
     const { bonesByName, bind, bindPos, restDirs, skinnedMeshes } = indexSkeleton(root)
     resetBones(bonesByName, bind, bindPos)
     root.updateMatrixWorld(true)
+    // Close the racket hand's fingers around the handle (baked into bind, so it persists).
+    const grip = applyRacketGrip(root, bonesByName, bind)
+    if (grip) {
+      resetBones(bonesByName, bind, bindPos)
+      root.updateMatrixWorld(true)
+      if (__DEV__) console.log(`[smart3d] racket grip hand=${grip.hand} curl=${grip.scale.toFixed(2)}`)
+    }
     const calib = measureRigCalibration(bonesByName)
     if (__DEV__) {
       const driven = ['LeftUpperArm', 'LeftLowerArm', 'RightUpperArm', 'RightLowerArm', 'LeftUpperLeg', 'RightUpperLeg']
@@ -375,7 +383,7 @@ function Figure({
     const lockFoot = /Toe/
     for (const [name, bone] of prepared.bonesByName) {
       if (lockFoot.test(name)) continue
-      const rate = armBone.test(name) ? 28 : 36
+      const rate = armBone.test(name) ? 40 : 48
       const alpha = jumped ? 1 : 1 - Math.exp(-step * rate)
       let slot = smoothPose.current.get(name)
       if (!slot) {
@@ -452,12 +460,24 @@ function Figure({
         // this flip never has to be skipped (skipping broke legs backward vs torso).
         // Bind-space flip only (XZ) — never rename LEFT↔RIGHT; that crosses limbs.
         if (aligned) aligned = flipAlignedPoseY180(aligned)
-        // Light stick EMA — PoseScrub shows raw MP; mesh must track it, not a lagged hybrid.
-        // Also softens root travel (~0.55) so the loop doesn't stutter L/R.
+        // Follow the pose, but only smooth the noise. A fixed blend trailed fast swings
+        // (the contact frames people compare to the video). Still frames stay smoothed;
+        // a real step in the swing is followed almost immediately.
         if (aligned) {
           const jumped = Math.abs(t - lastSampleT.current) > 0.07
-          if (!jumped && smoothStick.current) {
-            aligned = lerpAlignedPose(smoothStick.current, aligned, 0.55)
+          const prevStick = smoothStick.current
+          if (!jumped && prevStick) {
+            let move = 0
+            let n = 0
+            for (const [name, p] of aligned.joints) {
+              const q = prevStick.joints.get(name)
+              if (!q) continue
+              move += p.distanceTo(q)
+              n++
+            }
+            const step = n ? move / n : 0
+            const pace = Math.min(1, Math.max(0, (step - 0.004) / 0.03))
+            aligned = lerpAlignedPose(prevStick, aligned, 0.5 + 0.46 * pace)
           }
           smoothStick.current = aligned
         }

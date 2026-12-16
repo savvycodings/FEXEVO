@@ -15,8 +15,10 @@ export type StrokeAnchors = {
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
 /**
- * Piecewise-linear warp: player [start→contact] ↔ ideal [start→contact],
- * [contact→end] ↔ [contact→end]. Returns Ideal sample time in 0..1.
+ * Contact-anchored warp: player [start→contact→end] ↔ ideal [start→contact→end].
+ * Hits the contact beat exactly, but the pace changes *smoothly* through it (monotone cubic
+ * Hermite) instead of a hard kink — a piecewise-linear map made the Ideal figure suddenly
+ * speed up / slow down at contact, which read as a jerk.
  */
 export function warpPlayTime(playerT: number, player: StrokeAnchors, ideal: StrokeAnchors): number {
   const t = clamp(playerT, 0, 1)
@@ -27,9 +29,23 @@ export function warpPlayTime(playerT: number, player: StrokeAnchors, ideal: Stro
   const iC = clamp(ideal.contactAt, 0.05, 0.95)
   const i1 = ideal.endAt ?? 1
 
-  const seg = (x: number, a0: number, a1: number, b0: number, b1: number) =>
-    a1 - a0 > 1e-6 ? b0 + ((x - a0) * (b1 - b0)) / (a1 - a0) : b0
+  const dp1 = pC - p0
+  const dp2 = p1 - pC
+  if (dp1 < 1e-6 || dp2 < 1e-6) return clamp(t <= pC ? i0 : iC, 0, 1)
+  const s1 = (iC - i0) / dp1
+  const s2 = (i1 - iC) / dp2
+  // Pace at contact: harmonic mean keeps the map monotone and close to both neighbours.
+  const mC = s1 > 0 && s2 > 0 ? (2 * s1 * s2) / (s1 + s2) : 0
 
-  if (t <= pC) return clamp(seg(t, p0, pC, i0, iC), 0, 1)
-  return clamp(seg(t, pC, p1, iC, i1), 0, 1)
+  const hermite = (x: number, x0: number, x1: number, y0: number, y1: number, m0: number, m1: number) => {
+    const h = x1 - x0
+    const u = (x - x0) / h
+    const u2 = u * u
+    const u3 = u2 * u
+    return (
+      (2 * u3 - 3 * u2 + 1) * y0 + (u3 - 2 * u2 + u) * h * m0 + (-2 * u3 + 3 * u2) * y1 + (u3 - u2) * h * m1
+    )
+  }
+  const v = t <= pC ? hermite(t, p0, pC, i0, iC, s1, mC) : hermite(t, pC, p1, iC, i1, mC, s2)
+  return clamp(v, 0, 1)
 }
