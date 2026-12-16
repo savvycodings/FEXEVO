@@ -433,6 +433,120 @@ function kneeFwdAmount(pose: AlignedPose, basis: PoseBasis): number | null {
 }
 
 /**
+ * Clips without metric world joints (pro Ideal Form library, older analyses) only give a
+ * foreshortened image stick. Stretch each limb to the rig's real bone length along the
+ * image direction — same idea as the world-chain path — so crouch depth and arm reach
+ * come back instead of sitting in a flat, short-limbed silhouette.
+ */
+function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedPose {
+  const calib = options.calib ?? null
+  if (!calib) return pose
+  const figureH = options.figureH ?? 1.8
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [name, v] of pose.joints) joints.set(name, v.clone())
+
+  const setLen = (fromName: string, toName: string, targetLen: number | undefined) => {
+    if (!(typeof targetLen === 'number' && targetLen > 1e-4)) return
+    const from = joints.get(fromName)
+    const to = joints.get(toName)
+    if (!from || !to) return
+    const off = to.clone().sub(from)
+    const len = off.length()
+    if (len < 1e-5) return
+    to.copy(from).addScaledVector(off.multiplyScalar(1 / len), targetLen)
+  }
+
+  const thighLen = calib.thighLen
+  const shinLen = calib.shinLen
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    setLen(`${side}_HIP`, `${side}_KNEE`, thighLen)
+    setLen(`${side}_KNEE`, `${side}_ANKLE`, shinLen)
+    // Keep the foot markers glued to the ankle after the shin stretch.
+    const ankle = joints.get(`${side}_ANKLE`)
+    if (ankle) {
+      for (const foot of [`${side}_HEEL`, `${side}_FOOT_INDEX`] as const) {
+        const p = joints.get(foot)
+        if (!p) continue
+        const before = pose.joints.get(foot)
+        const beforeAnkle = pose.joints.get(`${side}_ANKLE`)
+        if (before && beforeAnkle) {
+          p.copy(ankle).add(before.clone().sub(beforeAnkle))
+        }
+      }
+    }
+  }
+
+  const upperLen = calib.upperArmLen ?? figureH * 0.28
+  const foreLen = calib.forearmLen ?? figureH * 0.26
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    // Stretch to the rig length along the image direction (same as the world-chain path).
+    // Capture the forearm direction before the elbow moves, then re-attach the wrist.
+    const prevEl = pose.joints.get(`${side}_ELBOW`)
+    const prevWr = pose.joints.get(`${side}_WRIST`)
+    const foreDir =
+      prevEl && prevWr
+        ? (() => {
+            const d = prevWr.clone().sub(prevEl)
+            const len = d.length()
+            return len > 1e-5 ? d.multiplyScalar(1 / len) : null
+          })()
+        : null
+    setLen(`${side}_SHOULDER`, `${side}_ELBOW`, upperLen)
+    const elbow = joints.get(`${side}_ELBOW`)
+    const wrist = joints.get(`${side}_WRIST`)
+    if (elbow && wrist) {
+      wrist
+        .copy(elbow)
+        .addScaledVector(foreDir ?? new THREE.Vector3(0, -1, 0), foreLen)
+    }
+  }
+
+  // Plant the whole body so the recovered crouch actually drops the hips.
+  {
+    let floorY = Infinity
+    for (const name of FOOT_JOINTS) {
+      const p = joints.get(name)
+      if (p) floorY = Math.min(floorY, p.y)
+    }
+    if (Number.isFinite(floorY)) {
+      const targetSoleY = calib.soleY ?? 0
+      const lift = targetSoleY - floorY
+      if (Math.abs(lift) > 1e-5) for (const p of joints.values()) p.y += lift
+    }
+  }
+
+  const mirrorXZ = options.mirrorXZ === true
+  {
+    const oL = joints.get('LEFT_HIP')
+    const oR = joints.get('RIGHT_HIP')
+    if (oL && oR) {
+      const oMid = oL.clone().add(oR).multiplyScalar(0.5)
+      const tx = mirrorXZ ? -calib.hipMid.x : calib.hipMid.x
+      const tz = mirrorXZ ? -calib.hipMid.z : calib.hipMid.z
+      const dx = tx - oMid.x
+      const dz = tz - oMid.z
+      for (const p of joints.values()) {
+        p.x += dx
+        p.z += dz
+      }
+    }
+  }
+
+  const oL = joints.get('LEFT_HIP')
+  const oR = joints.get('RIGHT_HIP')
+  const hipHeight =
+    oL && oR ? 0.5 * (oL.y + oR.y) - (calib.soleY ?? 0) : pose.hipHeight
+
+  return {
+    joints,
+    hipHeight,
+    standHipHeight: pose.standHipHeight,
+    fromWorld: false,
+    scale: pose.scale,
+  }
+}
+
+/**
  * Image torso + world-depth legs/arms remapped into the *image* facing frame.
  * If remapped knees land behind the torso (world forward often opposite image),
  * flip only the front/back axis — never rename L/R joints.
@@ -442,7 +556,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   const image = alignPoseFrame(row, { ...options, preferImage: true })
   if (!image) return null
   const world = alignPoseFrame(row, { ...options, preferImage: false })
-  if (!world?.fromWorld) return image
+  if (!world?.fromWorld) return enrichImageOnlyAligned(image, options)
 
   const imgBasis = alignedPoseBasis(image)
   const wrBasis = alignedPoseBasis(world)
@@ -518,7 +632,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   for (const name of ['LEFT_HIP', 'RIGHT_HIP'] as const) {
     if (fuseLimbJoint(name, DEPTH_FROM_WORLD, UP_FROM_WORLD, 0.12)) legsTaken++
   }
-  if (legsTaken < 2) return image
+  if (legsTaken < 2) return enrichImageOnlyAligned(image, options)
   // Directions from the world joints, lengths from the character: the rig's thigh/shin
   // lengths are used so the feet really reach the floor under the pelvis for any crouch.
   const chainWorld = (fromName: string, toName: string, rigLen?: number, lenRef?: number): number | null => {
@@ -544,7 +658,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     chainWorld(`${side}_ANKLE`, `${side}_HEEL`, undefined, kFoot)
     chainWorld(`${side}_ANKLE`, `${side}_FOOT_INDEX`, undefined, kFoot)
   }
-  if (legsTaken < 6) return image
+  if (legsTaken < 6) return enrichImageOnlyAligned(image, options)
 
   // Arms: same recipe; slightly softer on shoulders (torso anchors), stronger on elbow/wrist reach.
   let armsTaken = 0
