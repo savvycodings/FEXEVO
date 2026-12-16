@@ -280,6 +280,8 @@ export const en = {
     pickerErrorTitle: "Couldn't open your videos",
     pickerErrorBody: "Something went wrong opening your video library. Please try again.",
     pickerNoVideoBody: "We couldn't read that video. If it's stored in iCloud, wait for it to download and try again.",
+    icloudVideoTitle: "This video is in iCloud",
+    icloudVideoBody: "Tap OK and pick the same video again. We'll fetch it from iCloud.",
     pickerPermissionBody: "Allow photo library access in Settings to pick a technique video.",
     sideBySide: "Side by side",
     dragCompare: "Drag to compare",

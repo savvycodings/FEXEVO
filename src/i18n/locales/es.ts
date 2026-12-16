@@ -280,6 +280,8 @@ export const es = {
     pickerErrorTitle: "No se pudo abrir tus videos",
     pickerErrorBody: "Algo salió mal al abrir tu galería de videos. Inténtalo de nuevo.",
     pickerNoVideoBody: "No pudimos leer ese video. Si está en iCloud, espera a que se descargue e inténtalo de nuevo.",
+    icloudVideoTitle: "Este video está en iCloud",
+    icloudVideoBody: "Toca OK y elige el mismo video otra vez. Lo descargaremos desde iCloud.",
     pickerPermissionBody: "Permite el acceso a la galería en Ajustes para elegir un video de técnica.",
     sideBySide: "Lado a lado",
     dragCompare: "Arrastra para comparar",

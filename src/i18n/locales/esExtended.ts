@@ -458,6 +458,7 @@ export const esExtended = {
     photoPermissionTitle: "Acceso a la galería",
     photoPermissionBody: "Permite el acceso a la galería para adjuntar fotos o videos a tu mensaje.",
     attachFailed: "No se pudo adjuntar el archivo. Inténtalo de nuevo.",
+    notFriendsYet: "Todavía no eres amigo de esta persona.",
     removeAttachment: "Quitar adjunto",
     photo: "Foto",
     video: "Video",
