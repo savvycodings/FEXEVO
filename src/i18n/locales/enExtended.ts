@@ -233,7 +233,7 @@ export const enExtended = {
   },
   you: {
     overallRating: "Overall Player Rating",
-    overallRatingHint: "Based on all your analyzed shots (volley, serve, bandeja, smash, etc.)",
+    overallRatingHint: "Based on all your analyzed shots",
     aiInsightTitle: "AI INSIGHT",
     insightGained:
       "Your {{pillar}} gained <highlight>{{highlight}}</highlight> this week",

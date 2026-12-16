@@ -11,7 +11,7 @@ import { ProfileActionButton } from './profile/ProfileActions'
 
 export type FollowButtonProps = {
   targetType: FollowTargetType
-  /** Coach user id, or ISO alpha-2 country code. */
+  /** Coach or player user id, or ISO alpha-2 country code. */
   targetId: string
   /** Used in the accessibility label ("Follow David Golman"). */
   targetName: string
@@ -50,7 +50,7 @@ export function FollowButton({
   }, [initial])
 
   const myId = session?.user?.id
-  if (targetType === 'coach' && myId && myId === targetId) return null
+  if ((targetType === 'coach' || targetType === 'player') && myId && myId === targetId) return null
 
   const onPress = async (e?: GestureResponderEvent) => {
     if (Platform.OS === 'web') e?.stopPropagation?.()

@@ -336,6 +336,7 @@ export function MyCoachScreen() {
           premiumLabelNudgeUp={4}
           marginTop={22}
           youPageLayout
+          statsMode="follow"
           onSharePress={() => void onShareProfile()}
           shareIconModule={YOU_SHARE_ICON}
           shareIconSize={28}

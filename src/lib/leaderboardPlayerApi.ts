@@ -97,7 +97,7 @@ export async function fetchPlayerRecentVideos(
 
 export async function fetchPlayerOverallScore(userId: string): Promise<number | null> {
   const res = await authClient
-    .$fetch<{ overall?: { thisWeek: number | null } }>(
+    .$fetch<{ overall?: { thisWeek: number | null; lastWeek: number | null } }>(
       `/profile/rating-by-category?userId=${encodeURIComponent(userId)}`,
       { method: 'GET', headers: { Accept: 'application/json' } }
     )
@@ -105,8 +105,10 @@ export async function fetchPlayerOverallScore(userId: string): Promise<number | 
 
   if (res == null) return null
   const body = ((res as { data?: unknown })?.data ?? res) as {
-    overall?: { thisWeek: number | null }
+    overall?: { thisWeek: number | null; lastWeek: number | null }
   }
-  const score = body?.overall?.thisWeek
-  return typeof score === 'number' && Number.isFinite(score) ? Math.round(score) : null
+  const thisWeek = body?.overall?.thisWeek
+  if (typeof thisWeek === 'number' && Number.isFinite(thisWeek)) return Math.round(thisWeek)
+  const lastWeek = body?.overall?.lastWeek
+  return typeof lastWeek === 'number' && Number.isFinite(lastWeek) ? Math.round(lastWeek) : null
 }

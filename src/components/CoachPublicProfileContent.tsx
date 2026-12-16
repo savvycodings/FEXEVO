@@ -15,6 +15,7 @@ import { UI } from './ui'
 import { CoachReviewStarsRow } from './CoachReviewStars'
 import { DEFAULT_PROFILE_PICTURE } from '../lib/defaultProfilePicture'
 import { TEST_IDS } from '../lib/testIds'
+import type { RelationshipStatus } from '../lib/friendsApi'
 
 const ICON_LOCATION = require('../../assets/coachs/create-profile/icon-location.png')
 const ICON_ABOUT = require('../../assets/coachs/create-profile/icon-review-basic.png')
@@ -60,10 +61,12 @@ export type CoachPublicProfileContentProps = {
   averageRating: number | null
   latestReview: PublicReviewPreview | null
   following: boolean
+  /** Player profiles use Add friend / Requested / Friends instead of Follow. */
+  friendStatus?: RelationshipStatus | null
   /** Hide Follow / Message / Book when the signed-in user is viewing their own profile. */
   hideSocialActions?: boolean
   /**
-   * `player` drops PRO pill, ratings, Book, and Reviews; keeps Follow + Message + About + media.
+   * `player` drops PRO pill, ratings, Book, and Reviews; keeps friend action + Message + About + media.
    * First stat label becomes Level (via `yearsExpLabel` override when provided).
    */
   variant?: 'coach' | 'player'
@@ -102,6 +105,7 @@ export function CoachPublicProfileContent({
   averageRating,
   latestReview,
   following,
+  friendStatus = null,
   hideSocialActions = false,
   variant = 'coach',
   yearsExpLabel,
@@ -189,26 +193,53 @@ export function CoachPublicProfileContent({
 
       <View style={styles.statsRow}>
         <View style={styles.statCol}>
-          <Text style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
+          <Text
+            allowFontScaling={false}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.55}
+            style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
+          >
             {yearsExp}
           </Text>
           <Text style={styles.statLabel}>{firstStatLabel}</Text>
         </View>
-        <View style={styles.statCol}>
-          <Text
-            style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
-            testID={TEST_IDS.coachFollowerCount}
-          >
-            {followerCountLabel}
-          </Text>
-          <Text style={styles.statLabel}>{t('common.followers')}</Text>
-        </View>
-        <View style={styles.statCol}>
-          <Text style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}>
-            {followingCountLabel}
-          </Text>
-          <Text style={styles.statLabel}>{t('common.following')}</Text>
-        </View>
+        {isPlayer ? (
+          <View style={styles.statCol}>
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
+            >
+              {followerCountLabel}
+            </Text>
+            <Text style={styles.statLabel}>{t('friends.friends')}</Text>
+          </View>
+        ) : (
+          <>
+            <View style={styles.statCol}>
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
+                testID={TEST_IDS.coachFollowerCount}
+              >
+                {followerCountLabel}
+              </Text>
+              <Text style={styles.statLabel}>{t('common.followers')}</Text>
+            </View>
+            <View style={styles.statCol}>
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={[styles.statValue, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
+              >
+                {followingCountLabel}
+              </Text>
+              <Text style={styles.statLabel}>{t('common.following')}</Text>
+            </View>
+          </>
+        )}
       </View>
 
       {hideSocialActions ? null : (
@@ -216,20 +247,51 @@ export function CoachPublicProfileContent({
           <View style={styles.actionRow}>
             <Pressable
               onPress={onFollowPress}
-              style={[styles.halfBtn, following ? styles.followingBtn : null]}
+              style={[
+                styles.halfBtn,
+                (isPlayer
+                  ? friendStatus === 'friends' || friendStatus === 'outgoing_pending'
+                  : following)
+                  ? styles.followingBtn
+                  : null,
+              ]}
               accessibilityRole="button"
-              accessibilityLabel={following ? t('follow.following') : t('follow.follow')}
-              accessibilityState={{ selected: following }}
+              accessibilityLabel={
+                isPlayer
+                  ? friendStatus === 'friends'
+                    ? t('friends.friends')
+                    : friendStatus === 'outgoing_pending'
+                      ? t('friends.requested')
+                      : friendStatus === 'incoming_pending'
+                        ? t('friends.accept')
+                        : t('friends.addFriend')
+                  : following
+                    ? t('follow.following')
+                    : t('follow.follow')
+              }
+              accessibilityState={{
+                selected: isPlayer ? friendStatus === 'friends' : following,
+              }}
               testID={TEST_IDS.coachDetailFollow}
             >
-              {following ? (
+              {(isPlayer
+                ? friendStatus === 'friends' || friendStatus === 'outgoing_pending'
+                : following) ? (
                 <>
-                  <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                  <Ionicons
+                    name={isPlayer && friendStatus === 'outgoing_pending' ? 'time-outline' : 'checkmark'}
+                    size={16}
+                    color="#FFFFFF"
+                  />
                   <Text
                     allowFontScaling={false}
                     style={[styles.followingLabel, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
                   >
-                    {t('follow.following')}
+                    {isPlayer
+                      ? friendStatus === 'outgoing_pending'
+                        ? t('friends.requested')
+                        : t('friends.friends')
+                      : t('follow.following')}
                   </Text>
                 </>
               ) : (
@@ -240,12 +302,20 @@ export function CoachPublicProfileContent({
                   end={UI.gradientEnd}
                   style={styles.followBtn}
                 >
-                  <Image source={ICON_FOLLOW} style={styles.followIcon} resizeMode="contain" />
+                  {isPlayer ? (
+                    <Ionicons name="person-add" size={16} color="#FFFFFF" />
+                  ) : (
+                    <Image source={ICON_FOLLOW} style={styles.followIcon} resizeMode="contain" />
+                  )}
                   <Text
                     allowFontScaling={false}
                     style={[styles.followLabel, { fontFamily: theme.semiBoldFont ?? theme.mediumFont }]}
                   >
-                    {t('follow.follow')}
+                    {isPlayer
+                      ? friendStatus === 'incoming_pending'
+                        ? t('friends.accept')
+                        : t('friends.addFriend')
+                      : t('follow.follow')}
                   </Text>
                 </LinearGradient>
               )}
@@ -477,7 +547,14 @@ function getStyles(theme: {
       paddingHorizontal: 4,
     },
     statCol: { flex: 1, alignItems: 'center', gap: 4 },
-    statValue: { color: '#FFFFFF', fontSize: 22, lineHeight: 28 },
+    statValue: {
+      color: '#FFFFFF',
+      fontSize: 22,
+      lineHeight: 28,
+      minHeight: 28,
+      textAlign: 'center',
+      width: '100%',
+    },
     statLabel: {
       color: '#86A7D2',
       fontFamily: theme.regularFont ?? 'System',

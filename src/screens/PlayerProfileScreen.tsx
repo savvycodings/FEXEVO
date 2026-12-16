@@ -1,15 +1,15 @@
-import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Alert,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native'
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
@@ -27,11 +27,13 @@ import { getDemoFriend, isDemoFriendId } from '../lib/demoFriends'
 import {
   acceptRequest,
   cancelRequest,
+  fetchFriendCount,
   fetchRelationship,
   sendFriendRequest,
   unfriend,
   type RelationshipStatus,
 } from '../lib/friendsApi'
+import { formatCount } from '../lib/formatCount'
 import { fetchPublicPlayerProfile } from '../lib/leaderboardPlayerApi'
 import { fetchPlayerProfileMedia } from '../lib/playerProfileMediaApi'
 import { resolveUploadUrl } from '../lib/mediaUrl'
@@ -76,25 +78,35 @@ export function PlayerProfileScreen() {
   const [media, setMedia] = useState<PublicMediaThumb[]>([])
   const [friendStatus, setFriendStatus] = useState<RelationshipStatus | null>(isDemo ? 'none' : null)
   const [requestId, setRequestId] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [friendCount, setFriendCount] = useState(0)
+  const friendPending = useRef(false)
   const [toast, setToast] = useState<string | null>(null)
 
   const horizontalPad = Math.max(20, insets.left, insets.right)
   const contentWidth = Math.max(280, winW - horizontalPad * 2)
 
-  const loadRelationship = useCallback(async () => {
-    if (isSelf || isDemo) return
-    try {
-      const rel = await fetchRelationship(userId)
+  const loadFriendship = useCallback(async () => {
+    if (isDemo) {
+      setFriendCount(0)
+      return
+    }
+    const [rel, count] = await Promise.all([
+      isSelf ? Promise.resolve(null) : fetchRelationship(userId).catch(() => null),
+      fetchFriendCount(userId),
+    ])
+    if (rel) {
       setFriendStatus(rel.status)
       setRequestId(rel.requestId)
-    } catch {
+    } else if (!isSelf) {
       setFriendStatus('none')
     }
+    setFriendCount(count)
   }, [isDemo, isSelf, userId])
 
   useEffect(() => {
     if (isDemo) {
+      setFriendCount(0)
+      setFriendStatus('none')
       setLoading(false)
       return
     }
@@ -125,22 +137,26 @@ export function PlayerProfileScreen() {
             kind: item.kind === 'video' ? ('video' as const) : ('photo' as const),
           })),
         )
+        await loadFriendship()
       } finally {
         if (!cancelled) setLoading(false)
       }
     })()
-    void loadRelationship()
     return () => {
       cancelled = true
     }
-  }, [isDemo, loadRelationship, paramArea, paramImage, paramName, userId])
+  }, [isDemo, loadFriendship, paramArea, paramImage, paramName, userId])
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isDemo) void loadFriendship()
+    }, [isDemo, loadFriendship]),
+  )
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
     setTimeout(() => setToast(null), 2800)
   }, [])
-
-  const following = friendStatus === 'friends' || friendStatus === 'outgoing_pending'
 
   const onFollowPress = useCallback(async () => {
     if (isSelf) return
@@ -149,31 +165,53 @@ export function PlayerProfileScreen() {
       setFriendStatus((s) => (s === 'friends' ? 'none' : 'friends'))
       return
     }
-    if (busy || friendStatus == null) return
-    setBusy(true)
-    try {
-      if (friendStatus === 'none') {
+    if (friendPending.current || friendStatus == null) return
+    const run = async (fn: () => Promise<void>) => {
+      friendPending.current = true
+      try {
+        await fn()
+        await loadFriendship()
+      } catch {
+        showToast(t('inviteExtra.friendActionFailed'))
+        await loadFriendship()
+      } finally {
+        friendPending.current = false
+      }
+    }
+    if (friendStatus === 'none') {
+      await run(async () => {
         const r = await sendFriendRequest(userId)
         setRequestId(r.requestId)
         setFriendStatus(r.status === 'accepted' ? 'friends' : 'outgoing_pending')
-      } else if (friendStatus === 'incoming_pending' && requestId) {
-        await acceptRequest(requestId)
-        setFriendStatus('friends')
-      } else if (friendStatus === 'outgoing_pending' && requestId) {
-        await cancelRequest(requestId)
-        setFriendStatus('none')
-        setRequestId(null)
-      } else if (friendStatus === 'friends') {
-        await unfriend(userId)
-        setFriendStatus('none')
-      }
-    } catch {
-      showToast(t('inviteExtra.friendActionFailed'))
-      await loadRelationship()
-    } finally {
-      setBusy(false)
+      })
+      return
     }
-  }, [busy, friendStatus, isDemo, isSelf, loadRelationship, requestId, showToast, t, userId])
+    if (friendStatus === 'incoming_pending' && requestId) {
+      await run(() => acceptRequest(requestId))
+      return
+    }
+    if (friendStatus === 'outgoing_pending' && requestId) {
+      Alert.alert(t('friends.cancelTitle'), t('friends.cancelBody', { name: displayName }), [
+        { text: t('friends.keep'), style: 'cancel' },
+        {
+          text: t('friends.cancelConfirm'),
+          style: 'destructive',
+          onPress: () => void run(() => cancelRequest(requestId)),
+        },
+      ])
+      return
+    }
+    if (friendStatus === 'friends') {
+      Alert.alert(t('friends.removeTitle'), t('friends.removeBody', { name: displayName }), [
+        { text: t('friends.keep'), style: 'cancel' },
+        {
+          text: t('friends.removeConfirm'),
+          style: 'destructive',
+          onPress: () => void run(() => unfriend(userId)),
+        },
+      ])
+    }
+  }, [displayName, friendStatus, isDemo, isSelf, loadFriendship, requestId, showToast, t, userId])
 
   const onMessagePress = useCallback(() => {
     if (isSelf) return
@@ -203,7 +241,9 @@ export function PlayerProfileScreen() {
         onNotificationsPress={() => navigation.navigate('Notifications')}
       />
       {loading ? (
-        <ActivityIndicator style={{ marginTop: 40 }} color={UI.accent} />
+        <View style={styles.loadingWrap}>
+          <ActivityIndicator color={UI.accent} />
+        </View>
       ) : (
         <ScrollView
           style={styles.scroll}
@@ -218,15 +258,16 @@ export function PlayerProfileScreen() {
             imageUri={imageUri}
             yearsExp={level ?? (totalXp > 0 ? String(totalXp) : '—')}
             yearsExpLabel={level ? t('inviteExtra.playerLevelStat') : t('inviteExtra.playerXpStat')}
-            followerCountLabel="—"
-            followingCountLabel="—"
+            followerCountLabel={formatCount(friendCount)}
+            followingCountLabel="0"
             ratingLabel=""
             about={about}
             media={media}
             reviewCount={0}
             averageRating={null}
             latestReview={null}
-            following={following}
+            following={friendStatus === 'friends'}
+            friendStatus={friendStatus}
             hideSocialActions={isSelf}
             onFollowPress={() => void onFollowPress()}
             onMessagePress={onMessagePress}
@@ -267,6 +308,7 @@ export function PlayerProfileScreen() {
 function getStyles(theme: { semiBoldFont?: string; regularFont?: string }) {
   return StyleSheet.create({
     root: { flex: 1 },
+    loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     scroll: { flex: 1 },
     content: { paddingTop: 8, paddingBottom: 28 },
     compareWrap: { marginTop: 16 },
