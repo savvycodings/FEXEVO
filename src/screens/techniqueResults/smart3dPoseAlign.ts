@@ -39,6 +39,12 @@ export type AlignedPose = {
   fromWorld: boolean
   /** Uniform scale MP → rig meters. */
   scale: number
+  /**
+   * How far the trunk is tilted from true vertical, in the front/back plane (radians). The
+   * torso-based frame always stands the trunk upright, so a crouching, leaning player had his
+   * legs swung forward instead; this is the angle that puts gravity back on the Y axis.
+   */
+  leanPitch?: number
 }
 
 const _right = new THREE.Vector3()
@@ -130,7 +136,7 @@ function restoreSegmentLengthReach(
 }
 
 function okImg(p: LandmarkPoint | undefined): p is LandmarkPoint {
-  return Boolean(p) && Number.isFinite(p!.x) && Number.isFinite(p!.y) && (p!.visibility ?? 1) >= 0.25
+  return Boolean(p) && Number.isFinite(p!.x) && Number.isFinite(p!.y) && (p!.visibility ?? 1) >= 0.15
 }
 
 function gatherImage(row: PoseFrameRow): Map<string, THREE.Vector3> | null {
@@ -207,6 +213,16 @@ export type AlignOpts = {
    * re-inflate the stick — hips can drop; only feet stay planted.
    */
   lockedScale?: number
+  /**
+   * 0..1: how much of the measured trunk lean to apply (see estimateClipLeanWeight). Lean is only
+   * visible to a single camera from the side; 0 (default) leaves the pose exactly as before.
+   */
+  leanWeight?: number
+  /**
+   * +1 / -1 = which way the player faces in the image (+x / -x), 0/undefined = unknown (see
+   * estimateClipFacing). Needed to turn image x into "forward" for followImageSagittal.
+   */
+  facingSign?: number
 }
 
 const FOOT_JOINTS = [
@@ -339,13 +355,240 @@ export function alignPoseFrame(row: PoseFrameRow, opts: AlignOpts | number = {})
   const oR = out.get('RIGHT_HIP')!
   const hipHeight = 0.5 * (oL.y + oR.y) - targetSoleY
 
+  // Gravity (+Y in both the image and char-world raw spaces) seen from the torso frame.
+  const leanPitch = Math.atan2(_fwd.y, _up.y)
+
   return {
     joints: out,
     hipHeight,
     standHipHeight: targetHipH,
     fromWorld,
     scale,
+    leanPitch,
   }
+}
+
+const MAX_LEAN_RAD = THREE.MathUtils.degToRad(55)
+
+/**
+ * Tilt the whole stick about the mid-hip so true vertical is Y again: the trunk leans as far as
+ * the player's does, and the legs hang from the pelvis instead of being dragged forward with it.
+ * Feet are re-planted afterwards.
+ */
+function applyGravityLean(pose: AlignedPose, leanPitch: number | undefined, options: AlignOpts): AlignedPose {
+  if (leanPitch == null || !Number.isFinite(leanPitch)) return pose
+  const weight = THREE.MathUtils.clamp(options.leanWeight ?? 0, 0, 1)
+  if (weight <= 0) return pose
+  const phi = THREE.MathUtils.clamp(leanPitch, -MAX_LEAN_RAD, MAX_LEAN_RAD) * weight
+  if (Math.abs(phi) < 1e-3) return pose
+  const l = pose.joints.get('LEFT_HIP')
+  const r = pose.joints.get('RIGHT_HIP')
+  if (!l || !r) return pose
+  const mid = l.clone().add(r).multiplyScalar(0.5)
+  const c = Math.cos(phi)
+  const s = Math.sin(phi)
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [name, p] of pose.joints) {
+    const dy = p.y - mid.y
+    const dz = p.z - mid.z
+    joints.set(name, new THREE.Vector3(p.x, mid.y + dy * c + dz * s, mid.z - dy * s + dz * c))
+  }
+  const soleY = options.calib?.soleY ?? 0
+  let floorY = Infinity
+  for (const name of FOOT_JOINTS) {
+    const p = joints.get(name)
+    if (p) floorY = Math.min(floorY, p.y)
+  }
+  if (Number.isFinite(floorY)) {
+    const lift = soleY - floorY
+    for (const p of joints.values()) p.y += lift
+  }
+  const nl = joints.get('LEFT_HIP')!
+  const nr = joints.get('RIGHT_HIP')!
+  return { ...pose, joints, hipHeight: 0.5 * (nl.y + nr.y) - soleY, leanPitch: phi }
+}
+
+/**
+ * GLOBAL DEPTH RULE — "what the camera sees in its own plane beats what it guesses in depth".
+ *
+ * Single-camera depth (MediaPipe image z, and world z for a distant player) is noisy; a leg or arm
+ * can come out 20-50° too far forward/back while its on-screen shape is right. But when the camera
+ * looks at the player from the side, the front/back swing of every limb bone lies IN the image
+ * plane and is measured directly. So for each bone (thigh, shin, upper arm, forearm) the
+ * front/back angle is pulled toward the angle read off the image, as far as the clip is side-on
+ * (`leanWeight`) and the bone is long enough on screen to trust. Bone length and the sideways (x)
+ * component are untouched; from the front/back (weight 0) this is a no-op, so those views keep
+ * their existing depth handling.
+ */
+/**
+ * How much a clip counts as truly side-on for the in-image-plane limb rule. 3/4 views (lean weight
+ * ~0.3) don't show the front/back angles reliably, so they keep the foreshortening depth fill
+ * instead; the hand-over is smooth (no clip jumps between the two behaviours).
+ */
+function sideOnWeight(lean: number | undefined): number {
+  const x = THREE.MathUtils.clamp(((lean ?? 0) - 0.25) / 0.4, 0, 1)
+  return x * x * (3 - 2 * x)
+}
+
+function followImageSagittal(pose: AlignedPose, row: PoseFrameRow, options: AlignOpts): AlignedPose {
+  const weight = sideOnWeight(options.leanWeight)
+  const facing = options.facingSign ?? 0
+  if (weight <= 0.02 || facing === 0) return pose
+  const lm = row.landmarks
+  const aspect = row.image_calib?.aspect ?? 0.5625
+  const sH = lm.LEFT_SHOULDER
+  const sR = lm.RIGHT_SHOULDER
+  const hL = lm.LEFT_HIP
+  const hR = lm.RIGHT_HIP
+  if (!okImg(sH) || !okImg(sR) || !okImg(hL) || !okImg(hR)) return pose
+  const torsoImg = Math.hypot(
+    ((sH.x + sR.x) / 2 - (hL.x + hR.x) / 2) * aspect,
+    (sH.y + sR.y) / 2 - (hL.y + hR.y) / 2
+  )
+  if (torsoImg < 1e-3) return pose
+
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [name, p] of pose.joints) joints.set(name, p.clone())
+
+  // Bone lengths relative to the trunk, to tell a long (reliable) projection from a foreshortened one.
+  const chains: Array<{ names: [string, string, string]; frac: [number, number]; carry: Record<string, string[]> }> = []
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    chains.push({
+      names: [`${side}_HIP`, `${side}_KNEE`, `${side}_ANKLE`],
+      frac: [0.9, 0.85],
+      carry: { [`${side}_ANKLE`]: [`${side}_HEEL`, `${side}_FOOT_INDEX`] },
+    })
+    chains.push({
+      names: [`${side}_SHOULDER`, `${side}_ELBOW`, `${side}_WRIST`],
+      frac: [0.6, 0.5],
+      carry: {},
+    })
+  }
+
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+  let changed = false
+  for (const chain of chains) {
+    for (let i = 0; i < 2; i++) {
+      const fromName = chain.names[i]!
+      const toName = chain.names[i + 1]!
+      const a = lm[fromName]
+      const b = lm[toName]
+      const pa = joints.get(fromName)
+      const pb = joints.get(toName)
+      if (!okImg(a) || !okImg(b) || !pa || !pb) continue
+      const fwdImg = facing * (b.x - a.x) * aspect
+      const downImg = b.y - a.y
+      const imgLen = Math.hypot(fwdImg, downImg)
+      // trust ramps in between 25 % and 75 % of the bone's full on-screen length
+      const trust = THREE.MathUtils.clamp((imgLen / (torsoImg * chain.frac[i]!) - 0.25) / 0.5, 0, 1)
+      const off = pb.clone().sub(pa)
+      const len = off.length()
+      const yz = Math.hypot(off.y, off.z)
+      if (len < 1e-5 || yz < 1e-5) continue
+      // forward = -z (pre-flip), down = -y
+      const cur = Math.atan2(-off.z, -off.y)
+      const want = Math.atan2(fwdImg, downImg)
+      const gap = Math.abs(wrap(want - cur))
+      // The image only corrects a nearby estimate. When it points the opposite way (e.g. the player
+      // has turned and "forward" in the image is no longer the clip's overall facing) the two
+      // disagree, and blending along the short arc would flip the limb between frames — so the
+      // pull fades to nothing between 70° and 130° apart.
+      const agree = THREE.MathUtils.clamp((THREE.MathUtils.degToRad(130) - gap) / THREE.MathUtils.degToRad(60), 0, 1)
+      const k = weight * trust * agree
+      if (k <= 0.01) continue
+      const next = cur + wrap(want - cur) * k
+      const newYz = Math.sqrt(Math.max(0, len * len - off.x * off.x))
+      const target = new THREE.Vector3(off.x, -newYz * Math.cos(next), -newYz * Math.sin(next))
+      const delta = pa.clone().add(target).sub(pb)
+      if (delta.lengthSq() < 1e-10) continue
+      changed = true
+      // move the child and everything chained after it
+      pb.add(delta)
+      for (let j = i + 2; j < 3; j++) joints.get(chain.names[j]!)?.add(delta)
+      for (const [carrier, list] of Object.entries(chain.carry)) {
+        const carrierIdx = chain.names.indexOf(carrier)
+        if (carrierIdx >= i + 1) for (const n of list) joints.get(n)?.add(delta)
+      }
+    }
+  }
+  if (!changed) return pose
+
+  // Re-plant: lowest foot marker back on the sole, shifting the whole body.
+  const soleY = options.calib?.soleY ?? 0
+  let floorY = Infinity
+  for (const name of FOOT_JOINTS) {
+    const p = joints.get(name)
+    if (p) floorY = Math.min(floorY, p.y)
+  }
+  if (Number.isFinite(floorY)) {
+    const lift = soleY - floorY
+    for (const p of joints.values()) p.y += lift
+  }
+  const nl = joints.get('LEFT_HIP')
+  const nr = joints.get('RIGHT_HIP')
+  const hipHeight = nl && nr ? 0.5 * (nl.y + nr.y) - soleY : pose.hipHeight
+  return { ...pose, joints, hipHeight }
+}
+
+/**
+ * GLOBAL RULE — limbs keep the character's real bone lengths. World/image depth noise can stretch
+ * a tracked arm to 2-3× its length (hands flung metres apart); the direction of each bone is the
+ * signal, the length is known from the rig. Directions are kept; lengths are reset, chained from
+ * the shoulder so the forearm follows the elbow.
+ */
+function normalizeArmLengths(pose: AlignedPose, options: AlignOpts): AlignedPose {
+  const calib = options.calib
+  if (!calib) return pose
+  const upperLen = calib.upperArmLen ?? (options.figureH ?? 1.8) * 0.28
+  const foreLen = calib.forearmLen ?? (options.figureH ?? 1.8) * 0.26
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [name, p] of pose.joints) joints.set(name, p.clone())
+  let changed = false
+  for (const side of ['LEFT', 'RIGHT'] as const) {
+    const sh = joints.get(`${side}_SHOULDER`)
+    const el = joints.get(`${side}_ELBOW`)
+    const wr = joints.get(`${side}_WRIST`)
+    if (!sh || !el) continue
+    const upper = el.clone().sub(sh)
+    const ul = upper.length()
+    if (ul < 1e-5) continue
+    const newEl = sh.clone().addScaledVector(upper, upperLen / ul)
+    const shiftEl = newEl.clone().sub(el)
+    if (shiftEl.lengthSq() > 1e-10) changed = true
+    el.copy(newEl)
+    if (wr) {
+      const fore = wr.clone().sub(el.clone().sub(shiftEl)) // original forearm vector
+      const fl = fore.length()
+      if (fl > 1e-5) {
+        const newWr = el.clone().addScaledVector(fore, foreLen / fl)
+        if (newWr.distanceToSquared(wr) > 1e-10) changed = true
+        wr.copy(newWr)
+      }
+    }
+  }
+  return changed ? { ...pose, joints } : pose
+}
+
+function finalizeAligned(pose: AlignedPose, row: PoseFrameRow, options: AlignOpts): AlignedPose {
+  return normalizeArmLengths(followImageSagittal(pose, row, options), options)
+}
+
+/** Which way the player faces in the clip (+1 = image right, -1 = left, 0 = can't tell). */
+export function estimateClipFacing(frames: PoseFrameRow[]): number {
+  const diffs: number[] = []
+  const step = Math.max(1, Math.floor(frames.length / 48))
+  for (let i = 0; i < frames.length; i += step) {
+    const lm = frames[i]!.landmarks
+    const n = lm.NOSE
+    const hl = lm.LEFT_HIP
+    const hr = lm.RIGHT_HIP
+    if (!okImg(n) || !okImg(hl) || !okImg(hr)) continue
+    diffs.push(n.x - (hl.x + hr.x) / 2)
+  }
+  if (!diffs.length) return 0
+  diffs.sort((a, b) => a - b)
+  const median = diffs[Math.floor(diffs.length / 2)]!
+  return median > 0.02 ? 1 : median < -0.02 ? -1 : 0
 }
 
 /** Lower-body joints taken from world when hybrid-aligning (legs/crouch). */
@@ -466,14 +709,27 @@ function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedP
    * The sign of the depth still comes from the tracker; each bone is chained from the
    * previous one using its own measured offset.
    */
-  const legDir = (fromName: string, toName: string, len: number): THREE.Vector3 | null => {
+  // Front-facing (non side-on) clips can't see the knee bend in the image plane: a crouch just
+  // shortens the leg's on-screen length. The missing length IS the depth (foreshortening), so it is
+  // filled in — thigh forward, shin back (a knee only bends one way) — instead of leaving the leg
+  // as straight as the screen projection. Side-on clips read the bend directly (followImageSagittal).
+  const frontFill = 0.75 * (1 - sideOnWeight(options.leanWeight))
+  const legDir = (fromName: string, toName: string, len: number, priorSign: -1 | 1): THREE.Vector3 | null => {
     const a = pose.joints.get(fromName)
     const b = pose.joints.get(toName)
     if (!a || !b) return null
     const off = b.clone().sub(a)
     const planar = Math.hypot(off.x, off.y)
-    const zMax = Math.max(0.12 * len, Math.sqrt(Math.max(0, len * len - planar * planar)))
+    const zMag = Math.sqrt(Math.max(0, len * len - planar * planar))
+    const zMax = Math.max(0.12 * len, zMag)
     off.z = THREE.MathUtils.clamp(off.z, -zMax, zMax)
+    if (frontFill > 0) {
+      // Continuous (never a hard sign switch on the tracker's noisy depth, which made the shin
+      // snap forward/back between frames): the anatomical prior leads, the tracker can only
+      // cancel it, not reverse it.
+      const sign = THREE.MathUtils.clamp(0.8 * priorSign + 0.8 * THREE.MathUtils.clamp(off.z / (0.2 * len), -1, 1), -1, 1)
+      off.z = sign * Math.max(Math.abs(off.z), frontFill * zMag)
+    }
     return off.lengthSq() > 1e-10 ? off.normalize() : null
   }
   /**
@@ -501,11 +757,11 @@ function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedP
     const hip = joints.get(`${side}_HIP`)
     const knee = joints.get(`${side}_KNEE`)
     const ankle0 = joints.get(`${side}_ANKLE`)
-    const thighDir = hip && knee && thighLen > 1e-4 ? legDir(`${side}_HIP`, `${side}_KNEE`, thighLen) : null
+    const thighDir = hip && knee && thighLen > 1e-4 ? legDir(`${side}_HIP`, `${side}_KNEE`, thighLen, -1) : null
     let thighAngle = 90
-    if (thighDir) thighAngle = limitSagittal(thighDir, -20, 26)
+    if (thighDir) thighAngle = limitSagittal(thighDir, -25, 70)
     if (hip && knee && thighDir) knee.copy(hip).addScaledVector(thighDir, thighLen)
-    const shinDir = knee && ankle0 && shinLen > 1e-4 ? legDir(`${side}_KNEE`, `${side}_ANKLE`, shinLen) : null
+    const shinDir = knee && ankle0 && shinLen > 1e-4 ? legDir(`${side}_KNEE`, `${side}_ANKLE`, shinLen, 1) : null
     // a knee only bends one way: the shin never swings further forward than the thigh
     if (shinDir) limitSagittal(shinDir, -55, 18, thighAngle)
     if (knee && ankle0 && shinDir) ankle0.copy(knee).addScaledVector(shinDir, shinLen)
@@ -527,25 +783,33 @@ function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedP
   const upperLen = calib.upperArmLen ?? figureH * 0.28
   const foreLen = calib.forearmLen ?? figureH * 0.26
   for (const side of ['LEFT', 'RIGHT'] as const) {
-    // Stretch to the rig length along the image direction (same as the world-chain path).
-    // Capture the forearm direction before the elbow moves, then re-attach the wrist.
-    const prevEl = pose.joints.get(`${side}_ELBOW`)
-    const prevWr = pose.joints.get(`${side}_WRIST`)
-    const foreDir =
-      prevEl && prevWr
-        ? (() => {
-            const d = prevWr.clone().sub(prevEl)
-            const len = d.length()
-            return len > 1e-5 ? d.multiplyScalar(1 / len) : null
-          })()
-        : null
-    setLen(`${side}_SHOULDER`, `${side}_ELBOW`, upperLen)
+    // Lift each arm bone to the rig length the way a camera sees it: what the screen shows is kept
+    // as measured and the length it is missing goes into depth (foreshortening), instead of
+    // stretching the flat image direction. Stretching a foreshortened arm made it shoot straight
+    // up/out — the "arms fly up" look. Depth points forward unless the tracker clearly says back.
+    const liftBone = (off: THREE.Vector3, len: number): THREE.Vector3 => {
+      const planar = Math.hypot(off.x, off.y)
+      const dzMax = Math.sqrt(Math.max(0, len * len - planar * planar))
+      const fwd = THREE.MathUtils.clamp((-off.z + 0.08 * len) / (0.2 * len), -1, 1)
+      // Reaching behind the body is rare and the tracker's depth is least reliable there, so
+      // backward depth is held to 35 % — otherwise the free arm flung out straight behind.
+      const depth = fwd >= 0 ? fwd : 0.35 * fwd
+      const out = new THREE.Vector3(off.x, off.y, -depth * dzMax)
+      if (planar > len) {
+        out.x *= len / planar
+        out.y *= len / planar
+      }
+      return out
+    }
+    const sh = joints.get(`${side}_SHOULDER`)
     const elbow = joints.get(`${side}_ELBOW`)
     const wrist = joints.get(`${side}_WRIST`)
-    if (elbow && wrist) {
-      wrist
-        .copy(elbow)
-        .addScaledVector(foreDir ?? new THREE.Vector3(0, -1, 0), foreLen)
+    const sh0 = pose.joints.get(`${side}_SHOULDER`)
+    const el0 = pose.joints.get(`${side}_ELBOW`)
+    const wr0 = pose.joints.get(`${side}_WRIST`)
+    if (sh && elbow && sh0 && el0) {
+      elbow.copy(sh).add(liftBone(el0.clone().sub(sh0), upperLen))
+      if (wrist && wr0) wrist.copy(elbow).add(liftBone(wr0.clone().sub(el0), foreLen))
     }
   }
 
@@ -604,7 +868,11 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   const image = alignPoseFrame(row, { ...options, preferImage: true })
   if (!image) return null
   const world = alignPoseFrame(row, { ...options, preferImage: false })
-  if (!world?.fromWorld) return enrichImageOnlyAligned(image, options)
+  if (!world?.fromWorld) return finalizeAligned(
+    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options),
+    row,
+    options
+  )
 
   const imgBasis = alignedPoseBasis(image)
   const wrBasis = alignedPoseBasis(world)
@@ -680,7 +948,11 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   for (const name of ['LEFT_HIP', 'RIGHT_HIP'] as const) {
     if (fuseLimbJoint(name, DEPTH_FROM_WORLD, UP_FROM_WORLD, 0.12)) legsTaken++
   }
-  if (legsTaken < 2) return enrichImageOnlyAligned(image, options)
+  if (legsTaken < 2) return finalizeAligned(
+    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options),
+    row,
+    options
+  )
   // Directions from the world joints, lengths from the character: the rig's thigh/shin
   // lengths are used so the feet really reach the floor under the pelvis for any crouch.
   const chainWorld = (fromName: string, toName: string, rigLen?: number, lenRef?: number): number | null => {
@@ -706,7 +978,11 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     chainWorld(`${side}_ANKLE`, `${side}_HEEL`, undefined, kFoot)
     chainWorld(`${side}_ANKLE`, `${side}_FOOT_INDEX`, undefined, kFoot)
   }
-  if (legsTaken < 6) return enrichImageOnlyAligned(image, options)
+  if (legsTaken < 6) return finalizeAligned(
+    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options),
+    row,
+    options
+  )
 
   // Arms: same recipe; slightly softer on shoulders (torso anchors), stronger on elbow/wrist reach.
   let armsTaken = 0
@@ -859,13 +1135,23 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   const hipHeight =
     oL && oR ? 0.5 * (oL.y + oR.y) - (options.calib?.soleY ?? 0) : image.hipHeight
 
-  return {
-    joints,
-    hipHeight,
-    standHipHeight: image.standHipHeight,
-    fromWorld: false,
-    scale: image.scale,
-  }
+  return finalizeAligned(
+    applyGravityLean(
+      {
+        joints,
+        hipHeight,
+        standHipHeight: image.standHipHeight,
+        fromWorld: false,
+        scale: image.scale,
+      },
+      // The world skeleton is metric (depth included), so its trunk tilt is the steadier reading;
+      // its forward axis is mirrored against the image frame, hence the sign.
+      world.leanPitch != null && Number.isFinite(world.leanPitch) ? -world.leanPitch : image.leanPitch,
+      options
+    ),
+    row,
+    options
+  )
 }
 
 /**
@@ -929,6 +1215,40 @@ export function estimateClipAlignScale(
   const idx = Math.min(heights.length - 1, Math.floor(heights.length * 0.85))
   const refHip = heights[idx]!
   return calib.hipHeight / Math.max(0.15, refHip)
+}
+
+/**
+ * Camera-side check for the trunk-lean correction. A phone camera sees forward/back lean only
+ * when the player is side-on; from the front, "leaning" is mostly depth noise and camera tilt.
+ * Returns 1 for a clearly side-on clip, 0 for a front/back view (median over the clip, so the
+ * swing's own shoulder turn can't make the figure's lean pump up and down).
+ */
+export function estimateClipLeanWeight(frames: PoseFrameRow[]): number {
+  if (!frames.length) return 0
+  const ratios: number[] = []
+  const step = Math.max(1, Math.floor(frames.length / 48))
+  for (let i = 0; i < frames.length; i += step) {
+    const pts = gatherImage(frames[i]!)
+    if (!pts) continue
+    const shL = pts.get('LEFT_SHOULDER')!
+    const shR = pts.get('RIGHT_SHOULDER')!
+    const hipL = pts.get('LEFT_HIP')!
+    const hipR = pts.get('RIGHT_HIP')!
+    const shMid = shL.clone().add(shR).multiplyScalar(0.5)
+    const hipMid = hipL.clone().add(hipR).multiplyScalar(0.5)
+    const torso = Math.hypot(shMid.x - hipMid.x, shMid.y - hipMid.y)
+    if (torso < 1e-4) continue
+    const span = Math.max(Math.abs(shL.x - shR.x), Math.abs(hipL.x - hipR.x))
+    ratios.push(span / torso)
+  }
+  if (!ratios.length) return 0
+  ratios.sort((a, b) => a - b)
+  const median = ratios[Math.floor(ratios.length / 2)]!
+  const w = THREE.MathUtils.clamp((0.45 - median) / 0.2, 0, 1)
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    console.log(`[smart3d] lean weight=${w.toFixed(2)} (shoulder-span/torso median=${median.toFixed(2)})`)
+  }
+  return w
 }
 
 export function alignedDir(pose: AlignedPose, a: string, b: string): THREE.Vector3 | null {
@@ -1131,6 +1451,71 @@ export function lerpAlignedPose(a: AlignedPose, b: AlignedPose, k: number): Alig
     standHipHeight: a.standHipHeight + (b.standHipHeight - a.standHipHeight) * t,
     fromWorld: a.fromWorld && b.fromWorld,
     scale: a.scale + (b.scale - a.scale) * t,
+  }
+}
+
+/**
+ * Smooth (cubic Hermite / Catmull-Rom) blend between two tracked frames, using the frames on
+ * either side for the slope. A straight lerp between 30 fps samples changes speed abruptly at
+ * every frame boundary, which reads as stepped, robotic motion once it is drawn at 60 fps.
+ * `t0..t3` are the source frame numbers of p0..p3; a missing outer neighbour (`null`) repeats the
+ * nearest inner frame (zero extra curvature at the ends of the clip).
+ */
+export function hermiteAlignedPose(
+  p0: AlignedPose | null,
+  p1: AlignedPose,
+  p2: AlignedPose,
+  p3: AlignedPose | null,
+  t0: number,
+  t1: number,
+  t2: number,
+  t3: number,
+  k: number
+): AlignedPose {
+  const u = Math.max(0, Math.min(1, k))
+  if (u <= 1e-6) return p1
+  if (u >= 1 - 1e-6) return p2
+  const h = Math.max(1e-6, t2 - t1)
+  const u2 = u * u
+  const u3 = u2 * u
+  const h00 = 2 * u3 - 3 * u2 + 1
+  const h10 = u3 - 2 * u2 + u
+  const h01 = -2 * u3 + 3 * u2
+  const h11 = u3 - u2
+  const a = p0 ?? p1
+  const d = p3 ?? p2
+  const ta = p0 ? t0 : t1
+  const td = p3 ? t3 : t2
+  const joints = new Map<string, THREE.Vector3>()
+  for (const [name, v1] of p1.joints) {
+    const v2 = p2.joints.get(name)
+    if (!v2) {
+      joints.set(name, v1.clone())
+      continue
+    }
+    const v0 = a.joints.get(name) ?? v1
+    const v3 = d.joints.get(name) ?? v2
+    // finite-difference slopes (per source frame), scaled to this segment
+    const m1 = v2.clone().sub(v0).multiplyScalar(h / Math.max(1e-6, t2 - ta))
+    const m2 = v3.clone().sub(v1).multiplyScalar(h / Math.max(1e-6, td - t1))
+    joints.set(
+      name,
+      v1
+        .clone()
+        .multiplyScalar(h00)
+        .addScaledVector(m1, h10)
+        .addScaledVector(v2, h01)
+        .addScaledVector(m2, h11)
+    )
+  }
+  for (const [name, v2] of p2.joints) if (!joints.has(name)) joints.set(name, v2.clone())
+  const mix = (x1: number, x2: number) => x1 + (x2 - x1) * u
+  return {
+    joints,
+    hipHeight: mix(p1.hipHeight, p2.hipHeight),
+    standHipHeight: mix(p1.standHipHeight, p2.standHipHeight),
+    fromWorld: p1.fromWorld && p2.fromWorld,
+    scale: mix(p1.scale, p2.scale),
   }
 }
 

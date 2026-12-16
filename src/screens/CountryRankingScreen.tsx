@@ -68,14 +68,11 @@ export function CountryRankingScreen() {
   const fmt = (n: number | null | undefined) => formatRating(n, i18n.language)
 
   const openPlayer = (p: RankedPlayer) =>
-    navigation.navigate('LeaderboardPlayer', {
+    navigation.navigate('PlayerProfile', {
       userId: p.userId,
       name: p.name,
-      image: p.image,
+      imageUri: resolveUploadUrl(p.image),
       areaLocation: [p.city, p.countryName].filter(Boolean).join(', ') || null,
-      totalXp: p.totalXp,
-      rank: p.rank,
-      overallScore: p.rating,
     })
 
   const headerRow = (

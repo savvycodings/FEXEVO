@@ -45,7 +45,7 @@ const RIGID_SEGMENTS: Array<[string, string]> = [
   ['RIGHT_KNEE', 'RIGHT_ANKLE'],
 ]
 
-const SMOOTH_SIGMA_STEPS = 1.25
+const SMOOTH_SIGMA_STEPS = 1.6
 /**
  * Clips with no metric world joints (image-only) carry far more frame-to-frame noise: a small
  * pixel error is amplified into limb depth / knee angle. Smooth those harder (still well under
@@ -133,12 +133,19 @@ function smoothTracks(
       let sy = 0
       let sz = 0
       let hasZ = false
+      // Gaussian mass of CONFIDENT neighbouring samples (excluding this frame): a joint the
+      // tracker lost for a frame or two is rebuilt from them, so it must not be dropped later.
+      let goodMass = 0
+      let vSum = 0
+      let vW = 0
       for (let j = i; j >= 0; j--) {
         const dj = row.frame - frames[j]!.frame
         if (dj > reach) break
         const q = frames[j]!.landmarks[name]
         if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) continue
         const w = Math.exp(-0.5 * (dj / sigma) ** 2) * (conf[j]!.get(name) ?? MIN_CONF)
+        if (j !== i && (q.visibility ?? 1) >= 0.5) goodMass += Math.exp(-0.5 * (dj / sigma) ** 2)
+        const g0 = Math.exp(-0.5 * (dj / sigma) ** 2); vSum += g0 * (q.visibility ?? 1); vW += g0
         sw += w
         sx += w * q.x
         sy += w * q.y
@@ -153,6 +160,8 @@ function smoothTracks(
         const q = frames[j]!.landmarks[name]
         if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) continue
         const w = Math.exp(-0.5 * (dj / sigma) ** 2) * (conf[j]!.get(name) ?? MIN_CONF)
+        if ((q.visibility ?? 1) >= 0.5) goodMass += Math.exp(-0.5 * (dj / sigma) ** 2)
+        const g0 = Math.exp(-0.5 * (dj / sigma) ** 2); vSum += g0 * (q.visibility ?? 1); vW += g0
         sw += w
         sx += w * q.x
         sy += w * q.y
@@ -161,9 +170,16 @@ function smoothTracks(
           hasZ = true
         }
       }
+      const ownVis = p.visibility ?? 1
       landmarks[name] =
         sw > 1e-9
-          ? { ...p, x: sx / sw, y: sy / sw, ...(hasZ ? { z: sz / sw } : {}) }
+          ? {
+              ...p,
+              x: sx / sw,
+              y: sy / sw,
+              ...(hasZ ? { z: sz / sw } : {}),
+              ...(vW > 0 ? { visibility: Math.max(ownVis < 0.3 && goodMass >= 0.6 ? 0.3 : 0, vSum / vW) } : {}),
+            }
           : p
     }
 
@@ -355,6 +371,67 @@ function refineLimbDirections(frames: PoseFrameRow[], aspect: number): PoseFrame
     return { ...row, world }
   })
 }
+/** Limb chains filled when a joint is lost (parent → child). */
+const LEG_FILL_LINKS: Array<[string, string]> = [
+  ['LEFT_HIP', 'LEFT_KNEE'],
+  ['LEFT_KNEE', 'LEFT_ANKLE'],
+  ['LEFT_ANKLE', 'LEFT_HEEL'],
+  ['LEFT_ANKLE', 'LEFT_FOOT_INDEX'],
+  ['RIGHT_HIP', 'RIGHT_KNEE'],
+  ['RIGHT_KNEE', 'RIGHT_ANKLE'],
+  ['RIGHT_ANKLE', 'RIGHT_HEEL'],
+  ['RIGHT_ANKLE', 'RIGHT_FOOT_INDEX'],
+  ['LEFT_SHOULDER', 'LEFT_ELBOW'],
+  ['LEFT_ELBOW', 'LEFT_WRIST'],
+  ['RIGHT_SHOULDER', 'RIGHT_ELBOW'],
+  ['RIGHT_ELBOW', 'RIGHT_WRIST'],
+]
+
+/**
+ * A limb joint the tracker has lost (a foot hidden behind the other leg, or a hand in motion
+ * blur at full swing speed) is NOT drawn from its junk estimate and must not be dropped either (a missing ankle
+ * moved the floor to the knee and sank the whole figure). It keeps the last good offset from
+ * its parent joint, so it follows the leg instead of freezing or jumping.
+ */
+function fillLostLimbJoints(frames: PoseFrameRow[]): PoseFrameRow[] {
+  const out = frames.map((r) => ({ ...r, landmarks: { ...r.landmarks } }))
+  const visOf = (row: PoseFrameRow, n: string): number => {
+    const p = row.landmarks[n]
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return 0
+    return p.visibility ?? 1
+  }
+  for (const [parent, child] of LEG_FILL_LINKS) {
+    for (let i = 0; i < out.length; i++) {
+      const row = out[i]!
+      if (visOf(row, child) >= 0.2) continue
+      const P = row.landmarks[parent]
+      if (!P || visOf(row, parent) < 0.15) continue
+      let ref = -1
+      for (let d = 1; d < out.length && ref < 0; d++) {
+        for (const j of [i - d, i + d]) {
+          const r = out[j]
+          if (r && visOf(r, child) >= 0.4 && visOf(r, parent) >= 0.3) {
+            ref = j
+            break
+          }
+        }
+      }
+      if (ref < 0) continue
+      const rp = out[ref]!.landmarks[parent]!
+      const rc = out[ref]!.landmarks[child]!
+      const C = row.landmarks[child]
+      row.landmarks[child] = {
+        ...(C ?? rc),
+        x: P.x + (rc.x - rp.x),
+        y: P.y + (rc.y - rp.y),
+        ...(typeof rc.z === 'number' && typeof P.z === 'number' ? { z: P.z + (rc.z - (rp.z ?? 0)) } : {}),
+        visibility: 0.2,
+      }
+    }
+  }
+  return out
+}
+
 /** Cache so the same clip is only refined once (Figure remounts / both figures). */
 const cache = new WeakMap<PoseFrameRow[], PoseFrameRow[]>()
 
@@ -369,6 +446,7 @@ export function refinePoseFrames(frames: PoseFrameRow[]): PoseFrameRow[] {
     const worldRows = sorted.filter((r) => r.world && Object.keys(r.world).length >= 8).length
     const imageOnly = worldRows < sorted.length * 0.5
     out = smoothTracks(sorted, conf, imageOnly ? SMOOTH_SIGMA_STEPS_IMAGE_ONLY : SMOOTH_SIGMA_STEPS)
+    out = fillLostLimbJoints(out)
     const aspect = estimateImageAspect(out)
     if (aspect != null) out = refineLimbDirections(out, aspect)
     const withWorld = out.filter((r) => r.world && Object.keys(r.world).length >= 8).length

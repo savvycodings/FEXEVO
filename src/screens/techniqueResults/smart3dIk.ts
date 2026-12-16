@@ -626,13 +626,21 @@ function orientHead(
   const rightS = W(rSh).sub(W(lSh))
   const fwdS = new THREE.Vector3().crossVectors(upS, rightS) // true forward
   const earMid = W(eL).add(W(eR)).multiplyScalar(0.5)
+  const earVec = W(eR).sub(W(eL))
+  const earLen = earVec.length()
+  // The ear line is only a usable head-roll cue when it looks like one: about a head wide and
+  // roughly level. From the side one ear is hidden and the tracker parks it anywhere, which
+  // read as a big sideways head tilt (a head can't be 25 cm "taller" on one side).
+  const earsOk = earLen > 0.05 && Math.abs(earVec.y) / earLen < 0.45
   const headFwd = W(nose).sub(earMid)
-  if (headFwd.lengthSq() < 1e-8) return false
-  // Nose behind the chest ⇒ depth sign unreliable this frame: leave the head on the torso.
-  if (fwdS.clone().normalize().dot(headFwd.clone().normalize()) < -0.2) return false
+  if (earsOk) {
+    if (headFwd.lengthSq() < 1e-8) return false
+    // Nose behind the chest ⇒ depth sign unreliable this frame: leave the head on the torso.
+    if (fwdS.clone().normalize().dot(headFwd.clone().normalize()) < -0.2) return false
+  }
 
   const qTorsoStick = frameQuat(rightS, fwdS, new THREE.Quaternion())
-  const qHeadStick = frameQuat(W(eR).sub(W(eL)), headFwd, new THREE.Quaternion())
+  const qHeadStick = earsOk ? frameQuat(earVec, headFwd, new THREE.Quaternion()) : qTorsoStick
   // Rig's own facing at bind (same builder ⇒ same conventions as the stick frames).
   const rightB = calib.bones.rightUpperArm.clone().sub(calib.bones.leftUpperArm)
   const upB = calib.bones.leftUpperArm.clone().add(calib.bones.rightUpperArm).multiplyScalar(0.5).sub(calib.hipMid)
@@ -642,13 +650,18 @@ function orientHead(
 
   const eulHead = new THREE.Euler().setFromQuaternion(qHeadStick.clone().multiply(refInv), 'YXZ')
   const eulTorso = new THREE.Euler().setFromQuaternion(qTorsoStick.clone().multiply(refInv), 'YXZ')
+  if (!earsOk) {
+    // No trustworthy head cue: look the way the chest faces, level, no tilt.
+    eulHead.set(-0.6 * NOSE_EAR_PITCH, eulTorso.y, 0, 'YXZ')
+  }
 
   // Turn: free up to what a neck allows relative to the shoulders.
   const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
   const yaw = eulTorso.y + THREE.MathUtils.clamp(wrap(eulHead.y - eulTorso.y), -70 * D2R, 70 * D2R)
   // Nod: nose sits below the ear line even when looking straight ahead (anatomy).
   const pitch = THREE.MathUtils.clamp(eulHead.x + NOSE_EAR_PITCH, -35 * D2R, 38 * D2R)
-  const roll = THREE.MathUtils.clamp(eulHead.z, -20 * D2R, 20 * D2R)
+  // Tilt: a padel player keeps the head level; take only a small share of what the ears say.
+  const roll = THREE.MathUtils.clamp(eulHead.z * 0.3, -7 * D2R, 7 * D2R)
   const headWorld = new THREE.Quaternion().setFromEuler(_eul.set(pitch, yaw, roll, 'YXZ'))
 
   // Neck: blend from "riding the chest" toward the head's orientation.
