@@ -27,6 +27,7 @@ import {
 import { formatBiomechQa, measureBiomech } from './smart3dBiomechMetrics'
 import { applyIkRetarget, sampleStickFromBones } from './smart3dIk'
 import { refinePoseFrames } from './smart3dPoseRefine'
+import { bodyYawFromStick, meanAngle } from './smart3dFacing'
 import { Smart3DDebugStick } from './smart3dDebugStick'
 import {
   alignPoseFrameHybrid,
@@ -291,6 +292,30 @@ function Figure({
     () => strokeRootRef(poseFrames, strokeWindow),
     [poseFrames, strokeWindow]
   )
+  /**
+   * How far the clip's opening stance is turned away from the camera. Removed from the
+   * figure's yaw so every figure starts the swing facing the screen (same direction for
+   * Your Shot and Ideal Form); the swing's own turn still plays on top of that.
+   */
+  const startFaceYaw = useMemo(() => {
+    if (!poseFrames?.length) return 0
+    const yaws: number[] = []
+    for (const t of [0, 0.03, 0.06, 0.09]) {
+      const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
+      if (!pair) continue
+      let a = alignPoseFrameHybrid(pair.a, {
+        figureH: FIGURE_H,
+        calib: prepared.calib,
+        mirrorXZ: false,
+        lockedScale: clipAlignScale ?? undefined,
+      })
+      if (!a) continue
+      a = flipAlignedPoseY180(a)
+      const y = bodyYawFromStick(a, prepared.calib)
+      if (y != null && Number.isFinite(y)) yaws.push(y)
+    }
+    return yaws.length ? meanAngle(yaws) : 0
+  }, [poseFrames, impactFrame, fps, racketSide, strokeOverride, prepared.calib, clipAlignScale])
   const livePoseAvailable = useRef(false)
   const marker = useRef<THREE.Group>(null)
   const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
@@ -440,7 +465,7 @@ function Figure({
     }
 
     g.position.set(x, 0, 0)
-    g.rotation.set(0, FACE_CAM + view.current.shown, 0)
+    g.rotation.set(0, FACE_CAM + view.current.shown - startFaceYaw, 0)
     g.updateWorldMatrix(true, true)
 
     livePoseAvailable.current = false
@@ -479,7 +504,7 @@ function Figure({
         } else {
           stickPoseRef.current = null
         }
-        g.rotation.set(0, FACE_CAM + view.current.shown, 0)
+        g.rotation.set(0, FACE_CAM + view.current.shown - startFaceYaw, 0)
         g.position.set(x, 0, 0)
         commitSkinnedPose()
         if (__DEV__) {
@@ -790,7 +815,7 @@ export function Smart3DModels({
   // Your Shot: Azure Champion left/right. Ideal Form: unchanged v13.
   const rigHand: RigHand = rigHandFromSide(racketSide)
   const playerRigModuleId = useMemo(() => rigModuleIdForHand(rigHand), [rigHand])
-  const idealModuleId = useMemo(() => idealRigModuleId(), [])
+  const idealModuleId = useMemo(() => idealRigModuleId(rigHand), [rigHand])
   const playerGltf = useRiggedGltf(playerRigModuleId)
   const idealGltf = useRiggedGltf(idealModuleId)
   useEffect(() => {

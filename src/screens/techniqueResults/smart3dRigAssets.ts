@@ -10,8 +10,13 @@
  *              racket) under the striking hand. Previous: azure-champion-*.glb (kept for rollback).
  */
 
-/** Ideal Form figure — do not swap for Champion skins. */
-export const RIGGED_IDEAL = require('../../../assets/smart3d/models/ideal-odin.glb') as number
+/**
+ * Ideal Form figure — AXEVO Padel Men Navy (same Odin rig, with the racket in hand).
+ * The racket is parented to the striking hand, so there is one GLB per hand.
+ * Previous racket-less figure: ideal-odin.glb (kept for rollback).
+ */
+export const RIGGED_IDEAL = require('../../../assets/smart3d/models/ideal-navy-right.glb') as number
+const RIGGED_IDEAL_LEFT = require('../../../assets/smart3d/models/ideal-navy-left.glb') as number
 
 const RIGGED_LEFT = require('../../../assets/smart3d/models/your-shot-silver-left.glb') as number
 const RIGGED_RIGHT = require('../../../assets/smart3d/models/your-shot-silver-right.glb') as number
@@ -34,8 +39,9 @@ export function rigModuleIdForHand(hand: RigHand): number {
   return hand === 'left' ? RIGGED_LEFT : RIGGED_RIGHT
 }
 
-export function idealRigModuleId(): number {
-  return RIGGED_IDEAL
+/** Ideal Form skinned mesh; racket in the right hand unless the player is left-handed. */
+export function idealRigModuleId(hand: RigHand = 'right'): number {
+  return hand === 'left' ? RIGGED_IDEAL_LEFT : RIGGED_IDEAL
 }
 
 export function leftRigUsesRightFallback(): boolean {
