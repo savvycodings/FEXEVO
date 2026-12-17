@@ -5,6 +5,7 @@ import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import type { TFunction } from 'i18next'
 import { resolveCoachVideoUrl, type CoachContext, type CoachFocus } from '../lib/coachCharacterApi'
+import { TECHNIQUE_BAND_I18N_KEY, techniqueBand } from '../lib/techniqueScoreBand'
 import { CoachEyes } from './CoachCharacterAvatar'
 
 const ACCENT = '#00B8FF'
@@ -34,7 +35,10 @@ function humanize(raw: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function ratingLabel(t: TFunction, rating: string | null): string | null {
+function ratingLabel(t: TFunction, rating: string | null, score?: number | null): string | null {
+  // Words follow the score so they match the rest of the app; the server rating is a fallback.
+  const band = techniqueBand(score, rating)
+  if (band) return t(TECHNIQUE_BAND_I18N_KEY[band])
   if (!rating) return null
   const key = `coachCharacter.rating.${rating}`
   const label = t(key)
@@ -122,7 +126,7 @@ function pushFocusSteps(
     })
   }
   if (focus.showScore && a.score != null) {
-    const rating = ratingLabel(t, a.rating)
+    const rating = ratingLabel(t, a.rating, a.score)
     steps.push({
       id: 'score',
       icon: 'speedometer-outline',
@@ -242,7 +246,7 @@ export function buildCoachTraceSteps(
       })
     }
     if (a.score != null) {
-      const rating = ratingLabel(t, a.rating)
+      const rating = ratingLabel(t, a.rating, a.score)
       steps.push({
         id: 'score',
         icon: 'speedometer-outline',

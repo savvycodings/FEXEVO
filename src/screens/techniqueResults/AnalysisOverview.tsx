@@ -26,6 +26,7 @@ import Svg, {
 } from 'react-native-svg'
 import { ThemeContext } from '../../context'
 import { TEST_IDS } from '../../lib/testIds'
+import { TECHNIQUE_BAND_I18N_KEY, techniqueBand } from '../../lib/techniqueScoreBand'
 import { UI } from '../../components/ui'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
 import {
@@ -590,7 +591,7 @@ export function AnalysisOverview({
   const [fullscreen, setFullscreen] = useState(false)
   const anchor = useRef({ pos: 0, at: 0, rate: 1, playing: false })
   const scrub = useRef({ wasPlaying: false, lastSeek: 0 })
-  const tone = ratingTone(rating, score)
+  const band = techniqueBand(score, rating)
 
   // Use the presented aspect (orientation-aware). COVER and the skeleton must share it or
   // phone clips land the dots off the body once the overview box is taller than 16:9.
@@ -646,17 +647,10 @@ export function AnalysisOverview({
     }, 400)
     return () => clearTimeout(id)
   }, [videoKey, videoUri, applyNaturalSize])
+  // Colour logic is unchanged from before the new wording (still driven by the old rating tone).
+  const tone = ratingTone(rating, score)
   const toneColor = tone === 'needs_improvement' ? '#FFB020' : tone === 'poor' ? '#FF5A6A' : '#3DDC97'
-  const toneLabel =
-    tone === 'excellent'
-      ? t('technique.metrics.excellent')
-      : tone === 'needs_improvement'
-        ? t('technique.metrics.needsWork')
-        : tone === 'poor'
-          ? t('technique.metrics.keepWorking')
-          : tone === 'good'
-            ? t('technique.metrics.good')
-            : null
+  const toneLabel = band ? t(TECHNIQUE_BAND_I18N_KEY[band]) : null
   const progress = score == null ? 0 : Math.max(0, Math.min(1, score / 100))
   const shownMs = scrubMs ?? position
   const playProgress = duration > 0 ? Math.max(0, Math.min(1, shownMs / duration)) : 0

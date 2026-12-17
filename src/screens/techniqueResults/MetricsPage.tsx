@@ -11,6 +11,7 @@ import {
   type PhysicalMetricsValues,
 } from '../../lib/physicalMetrics'
 import type { PoseFrameRow } from '../../lib/techniquePose'
+import { TECHNIQUE_BAND_I18N_KEY, techniqueBand } from '../../lib/techniqueScoreBand'
 import { MovementTimelineChart } from './MovementTimelineChart'
 import { impactSampleIndex, sampleMovementTimeline, seriesHasPoints } from './movementTimeline'
 import { DialCaption } from './DialCaption'
@@ -80,18 +81,11 @@ export function MetricsPage({
 }: Props) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
+  const band = techniqueBand(score, rating)
+  // Colour logic is unchanged from before the new wording (still driven by the old rating tone).
   const tone = ratingTone(rating, score)
   const toneColor = tone === 'needs_improvement' ? '#FFB020' : tone === 'poor' ? '#FF5A6A' : '#3DDC97'
-  const toneLabel =
-    tone === 'excellent'
-      ? t('technique.metrics.excellent')
-      : tone === 'needs_improvement'
-        ? t('technique.metrics.needsWork')
-        : tone === 'poor'
-          ? t('technique.metrics.keepWorking')
-          : tone === 'good'
-            ? t('technique.metrics.good')
-            : null
+  const toneLabel = band ? t(TECHNIQUE_BAND_I18N_KEY[band]) : null
   const series = useMemo(() => sampleMovementTimeline(poseFrames), [poseFrames])
   const impactIndex = useMemo(
     () => impactSampleIndex(poseFrames, impactFrame),
