@@ -4,6 +4,7 @@ import Feather from '@expo/vector-icons/Feather'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../context'
+import { TECHNIQUE_BAND_I18N_KEY, techniqueBand } from '../lib/techniqueScoreBand'
 import { CoachRichText } from './CoachRichText'
 import { LocalSvgAsset } from './LocalSvgAsset'
 
@@ -185,7 +186,13 @@ function TechniqueRatingCard({
   styles: ReturnType<typeof getStyles>
 }) {
   const { t } = useTranslation()
-  const ratingLabel = rating ? rating.replace(/_/g, ' ').toUpperCase() : null
+  // Same score wording as the dial and metrics page; the server's rating word is only a fallback.
+  const band = techniqueBand(score, rating)
+  const ratingLabel = band
+    ? t(TECHNIQUE_BAND_I18N_KEY[band]).toUpperCase()
+    : rating
+      ? rating.replace(/_/g, ' ').toUpperCase()
+      : null
   const badge = ratingBadgeColors(rating)
 
   return (
