@@ -36,7 +36,7 @@ type Props = {
   onClose: () => void
   /** Opens the step walkthrough (Figma “Next”). */
   onNext?: () => void
-  /** Suggested-drills card id (bandeja-drill, overhead-positioning, …). */
+  /** Suggested-drills card id (bandeja-practice, flat-smash-practice, …). */
   drillId?: string
   /** When set (e.g. local-catalogue synthetic pack), preferred over id lookup. */
   mediaPack?: DrillMediaPack | null
@@ -44,8 +44,14 @@ type Props = {
   subtitle?: string
 }
 
-/** Still from that step’s video (or the static fallback when the clip is missing). */
-function StepVideoThumb({ videoUri }: { videoUri: string | null }) {
+/** Still from that step’s video (or a coming-soon tile when the clip is missing). */
+function StepVideoThumb({
+  videoUri,
+  fontFamily,
+}: {
+  videoUri: string | null
+  fontFamily: string
+}) {
   const [uri, setUri] = useState<string | null>(null)
   useEffect(() => {
     if (!videoUri) {
@@ -65,6 +71,15 @@ function StepVideoThumb({ videoUri }: { videoUri: string | null }) {
       cancelled = true
     }
   }, [videoUri])
+  if (!videoUri) {
+    return (
+      <View style={[styles.stepThumb, styles.stepThumbSoon]}>
+        <Text allowFontScaling={false} style={[styles.stepThumbSoonText, { fontFamily }]}>
+          Coming soon
+        </Text>
+      </View>
+    )
+  }
   return (
     <View style={styles.stepThumb}>
       <Image
@@ -96,7 +111,8 @@ export function DrillOverviewPage({
   const steps: DrillStepMedia[] = pack.steps
   const heroShot = shotLabel ?? pack.shotLabel
   const heroSubtitle = subtitle ?? pack.subtitle
-  const overviewUri = steps[0]?.videoUri ?? null
+  // Prefer the first available clip (e.g. serve only has final progression today).
+  const overviewUri = steps.find((s) => s.videoUri)?.videoUri ?? null
 
   return (
     <View style={[styles.shell, { backgroundColor: UI.pageBg }]} testID="drill-overview">
@@ -124,9 +140,11 @@ export function DrillOverviewPage({
             <Text allowFontScaling={false} style={[styles.heroTitle, { fontFamily: fontSemi }]}>
               {heroShot}
             </Text>
-            <Text allowFontScaling={false} style={[styles.heroSubtitle, { fontFamily: font }]}>
-              {heroSubtitle}
-            </Text>
+            {heroSubtitle.trim() ? (
+              <Text allowFontScaling={false} style={[styles.heroSubtitle, { fontFamily: font }]}>
+                {heroSubtitle}
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -215,7 +233,7 @@ export function DrillOverviewPage({
                   {step.title}
                 </Text>
               </View>
-              <StepVideoThumb videoUri={step.videoUri} />
+              <StepVideoThumb videoUri={step.videoUri} fontFamily={font} />
             </Pressable>
           ))}
         </View>
@@ -229,7 +247,7 @@ export function DrillOverviewPage({
               Your focus
             </Text>
             <Text allowFontScaling={false} style={[styles.focusBody, { fontFamily: font }]}>
-              Improve your contact position and movement for a more consistent bandeja
+              {`Improve your contact position and movement for a more consistent ${heroShot.toLowerCase()}`}
             </Text>
           </View>
         </View>
@@ -418,6 +436,19 @@ const styles = StyleSheet.create({
   stepThumbImage: {
     width: '100%',
     height: '100%',
+  },
+  stepThumbSoon: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(61, 139, 255, 0.45)',
+  },
+  stepThumbSoonText: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 9,
+    lineHeight: 11,
+    textAlign: 'center',
   },
 
   focusBox: {

@@ -55,9 +55,13 @@ export function DrillWalkthroughPage({
   const steps: DrillStepMedia[] = pack.steps
   const stepCount = steps.length
   const [stepIndex, setStepIndex] = useState(0)
+  const [angleIndex, setAngleIndex] = useState(0)
   const [trackWidth, setTrackWidth] = useState(0)
   const scrollRef = useRef<ScrollView>(null)
   const step = steps[stepIndex] ?? steps[0]
+  const angles = step?.videoAngles?.filter((a) => a.uri?.trim()) ?? []
+  const activeAngle = angles.length ? angles[Math.min(angleIndex, angles.length - 1)] ?? null : null
+  const activeUri = activeAngle?.uri ?? step?.videoUri ?? null
 
   function scrollToTop() {
     scrollRef.current?.scrollTo({ y: 0, animated: true })
@@ -82,6 +86,7 @@ export function DrillWalkthroughPage({
       return
     }
     setStepIndex((i) => i - 1)
+    setAngleIndex(0)
     scrollToTop()
   }
 
@@ -91,6 +96,7 @@ export function DrillWalkthroughPage({
       return
     }
     setStepIndex((i) => i + 1)
+    setAngleIndex(0)
     scrollToTop()
   }
 
@@ -169,10 +175,40 @@ export function DrillWalkthroughPage({
           </View>
         </View>
 
+        {angles.length > 1 ? (
+          <View style={styles.angleRow} accessibilityRole="tablist">
+            {angles.map((angle, i) => {
+              const selected = i === (activeAngle ? angles.indexOf(activeAngle) : 0)
+              return (
+                <Pressable
+                  key={angle.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={angle.label}
+                  onPress={() => setAngleIndex(i)}
+                  style={[styles.angleChip, selected ? styles.angleChipSelected : null]}
+                  testID={`drill-walkthrough-angle-${angle.id}`}
+                >
+                  <Text
+                    allowFontScaling={false}
+                    style={[
+                      styles.angleChipText,
+                      { fontFamily: selected ? fontSemi : font },
+                      selected ? styles.angleChipTextSelected : null,
+                    ]}
+                  >
+                    {angle.label}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        ) : null}
+
         <MockDrillPlayer
-          key={`drill-player-${stepIndex}-${step.videoUri ?? 'none'}`}
+          key={`drill-player-${stepIndex}-${activeUri ?? 'none'}`}
           fontFamily={font}
-          uri={step.videoUri}
+          uri={activeUri}
           style={styles.playerSpacing}
           testID="drill-walkthrough-player"
         />
@@ -405,6 +441,32 @@ const styles = StyleSheet.create({
   heroCopy: { flex: 1, gap: 4, minWidth: 0 },
   heroTitle: { color: UI.text, fontSize: 20, lineHeight: 24 },
   heroSubtitle: { color: '#86A7D2', fontSize: 13, lineHeight: 18 },
+  angleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  angleChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: UI.radiusPill,
+    borderWidth: 1,
+    borderColor: '#336AB3',
+    backgroundColor: UI.btnSecondaryBg,
+  },
+  angleChipSelected: {
+    borderColor: '#4C8DFF',
+    backgroundColor: '#0048FF33',
+  },
+  angleChipText: {
+    color: '#86A7D2',
+    fontSize: 13,
+    letterSpacing: -0.2,
+  },
+  angleChipTextSelected: {
+    color: UI.text,
+  },
   playerSpacing: { marginBottom: 14 },
 
   cardList: { gap: 12, marginBottom: 22 },

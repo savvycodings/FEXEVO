@@ -137,9 +137,11 @@ export function DrillDetail({ drill, videoUri, thumb, shotLabel, focusLine, onOp
               </>
             ) : null}
           </View>
-          <Text allowFontScaling={false} style={[styles.summary, { fontFamily: theme.regularFont }]}>
-            {drill.summary}
-          </Text>
+          {drill.summary.trim() ? (
+            <Text allowFontScaling={false} style={[styles.summary, { fontFamily: theme.regularFont }]}>
+              {drill.summary}
+            </Text>
+          ) : null}
         </View>
       </View>
 

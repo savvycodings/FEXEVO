@@ -13,9 +13,6 @@ import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../../context'
 import { UI } from '../../components/ui'
 import { LocalSvgAsset, prefetchSvgAssets } from '../../components/LocalSvgAsset'
-import { localCatalogueDrills } from '../../lib/drillLocalCatalogue'
-import type { Drill } from '../../lib/drillsApi'
-import { stepText, stepTitle } from '../../lib/drillsApi'
 import { DrillOverviewPage } from './DrillOverviewPage'
 import { DrillWalkthroughPage } from './DrillWalkthroughPage'
 import { DrillCompletedPage } from './DrillCompletedPage'
@@ -30,7 +27,7 @@ prefetchSvgAssets([RACKET_SVG])
 
 const THUMB_BANDEJA = require('../../../assets/drillspage/bandejadrill.png')
 const THUMB_OVERHEAD = require('../../../assets/drillspage/overheadpositining.png')
-const THUMB_RECOVERY = require('../../../assets/drillspage/recoveryandbalance.png')
+const THUMB_DEFAULT = require('../../../assets/drillspage/recoveryandbalance.png')
 
 type SuggestedDrillCard = {
   id: string
@@ -42,12 +39,19 @@ type SuggestedDrillCard = {
 }
 
 const THUMB_BY_ID: Record<string, ImageSourcePropType> = {
-  'bandeja-drill': THUMB_BANDEJA,
-  'overhead-positioning': THUMB_OVERHEAD,
-  'topspin-smash': THUMB_OVERHEAD,
-  'forehand-volley': THUMB_BANDEJA,
-  'backhand-volley': THUMB_RECOVERY,
-  'recovery-balance': THUMB_RECOVERY,
+  'bandeja-practice': THUMB_BANDEJA,
+  'forehand-drive-practice': THUMB_BANDEJA,
+  'backhand-drive-practice': THUMB_DEFAULT,
+  'flat-smash-practice': THUMB_OVERHEAD,
+  'topspin-smash-practice': THUMB_OVERHEAD,
+  'forehand-volley-practice': THUMB_BANDEJA,
+  'backhand-volley-practice': THUMB_DEFAULT,
+  'half-volley-practice': THUMB_DEFAULT,
+  'serve-practice': THUMB_OVERHEAD,
+  'forehand-lob-practice': THUMB_BANDEJA,
+  'backhand-lob-practice': THUMB_DEFAULT,
+  'forehand-lob-off-wall-practice': THUMB_BANDEJA,
+  'backhand-lob-off-wall-practice': THUMB_DEFAULT,
 }
 
 /** Compact row height from the Figma cards — never let image aspect ratio stretch the row. */
@@ -69,41 +73,7 @@ function packToCard(pack: DrillMediaPack): SuggestedDrillCard {
     id: pack.id,
     title: pack.name,
     summary: pack.subtitle,
-    level: pack.id === 'bandeja-drill' ? 'beginner' : undefined,
-    thumb: THUMB_BY_ID[pack.id] ?? THUMB_RECOVERY,
-    pack,
-  }
-}
-
-/** Local catalogue rows → card + synthetic media pack (text steps, no Railway video). */
-function localDrillToCard(drill: Drill): SuggestedDrillCard {
-  const steps = drill.steps.map((step, i) => {
-    const title = stepTitle(step) ?? `Step ${i + 1}`
-    const summary = stepText(step)
-    return {
-      title,
-      summary,
-      task: summary,
-      focus: [] as string[],
-      practice: '3 sets x 8 repetitions',
-      minutes: `~ ${Math.max(1, Math.round(drill.minutes / Math.max(1, drill.steps.length)))} min`,
-      videoUri: drill.videoUrl,
-    }
-  })
-  const pack: DrillMediaPack = {
-    id: drill.slug,
-    name: drill.title,
-    shotLabel: drill.focusLabel,
-    subtitle: drill.summary,
-    focusParts: drill.focus,
-    steps,
-  }
-  return {
-    id: drill.slug,
-    title: drill.title,
-    summary: drill.summary,
-    level: drill.level === 'beginner' ? 'beginner' : undefined,
-    thumb: THUMB_RECOVERY,
+    thumb: THUMB_BY_ID[pack.id] ?? THUMB_DEFAULT,
     pack,
   }
 }
@@ -118,7 +88,7 @@ export function SuggestedDrillsPage({
   strokePreset = null,
   subtitle = null,
 }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const font = theme.regularFont
   const fontSemi = theme.semiBoldFont ?? theme.regularFont
@@ -136,13 +106,9 @@ export function SuggestedDrillsPage({
     })
 
   const drills = useMemo(() => {
-    const packs = mediaPacksForShot(shotLabel, strokePreset)
-    if (packs.length) return packs.map(packToCard)
-    // No Railway pack for this family — shot-tagged local catalogue only (never dumps bandeja).
-    const shotQuery =
-      [shotLabel, strokePreset].filter(Boolean).join(' ').replace(/[_-]+/g, ' ').trim() || null
-    return localCatalogueDrills([], shotQuery, i18n.language, 3, true).map(localDrillToCard)
-  }, [shotLabel, strokePreset, i18n.language])
+    // Only real drillsMEDIA packs for this shot — never Recovery & Balance placeholders.
+    return mediaPacksForShot(shotLabel, strokePreset).map(packToCard)
+  }, [shotLabel, strokePreset])
 
   const drillIds = useMemo(() => drills.map((d) => d.id), [drills])
   const packsById = useMemo(() => {
@@ -219,7 +185,7 @@ export function SuggestedDrillsPage({
         drillId={activeDrillId}
         mediaPack={activePack}
         shotLabel={activeDrill?.title ?? displayShot}
-        subtitle={activeDrill?.summary ?? heroSubtitle}
+        subtitle=""
         onClose={() => setOverviewOpen(false)}
         onNext={() => setWalkthroughOpen(true)}
       />
@@ -265,8 +231,8 @@ export function SuggestedDrillsPage({
         <View style={styles.cardList}>
           {drills.length === 0 ? (
             <Text allowFontScaling={false} style={[styles.emptyCopy, { fontFamily: font }]}>
-              {t('analysis.noSuggestedDrills', {
-                defaultValue: 'No suggested drills for this shot yet.',
+              {t('analysis.drillVideosComingSoon', {
+                defaultValue: 'Drill videos coming soon for this shot.',
               })}
             </Text>
           ) : (
@@ -323,13 +289,6 @@ function DrillMockCard({
             style={[styles.cardTitle, { fontFamily: fontSemi }]}
           >
             {drill.title}
-          </Text>
-          <Text
-            allowFontScaling={false}
-            numberOfLines={3}
-            style={[styles.cardSummary, { fontFamily: font }]}
-          >
-            {drill.summary}
           </Text>
         </View>
         <Ionicons name="chevron-forward" size={18} color="#86A7D2" style={styles.chevron} />

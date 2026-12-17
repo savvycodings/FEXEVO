@@ -1,12 +1,12 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { BackHandler, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { ThemeContext } from '../../context'
 import { CARD_GLOW, UI } from '../../components/ui'
-import { useDrills, type Drill, type DrillFocus } from '../../lib/drillsApi'
+import type { Drill, DrillFocus } from '../../lib/drillsApi'
 import { getThumbnailAsync } from '../../lib/videoThumbnails'
 import { drillsFromMediaPacks } from './drillMedia'
 import { DrillDetail, LEVEL_TONE } from './DrillDetail'
@@ -53,22 +53,18 @@ export function DrillsView({
   onSmart3d,
   onClose,
 }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const insets = useSafeAreaInsets()
-  // Prefer a concrete shot name so ranking / media matching have context.
-  const shotQuery = (shotLabel?.trim() || strokePreset?.trim() || null)?.replace(/[_-]+/g, ' ') ?? null
-  const apiDrills = useDrills(focus, shotQuery, i18n.language)
-  // Railway media packs (bandeja / remate) win when the shot matches — same content as Suggested Drills.
+  // Railway media packs only — same content as Suggested Drills (no fake Recovery & Balance).
   const mediaDrills = useMemo(
     () => drillsFromMediaPacks(shotLabel, strokePreset),
-    [shotLabel, strokePreset]
+    [shotLabel, strokePreset],
   )
-  const drills = useMemo(() => {
-    if (mediaDrills.length) return { status: 'ready' as const, drills: mediaDrills }
-    // API error with no media: still show whatever ranked list we got (may be empty → empty copy).
-    return apiDrills
-  }, [mediaDrills, apiDrills])
+  const drills = useMemo(
+    () => ({ status: 'ready' as const, drills: mediaDrills }),
+    [mediaDrills],
+  )
   const [thumb, setThumb] = useState<string | null>(null)
   const open = nav ? (drills.drills.find((d) => d.slug === nav.slug) ?? null) : null
   const page = open && nav ? nav.page : null
@@ -191,11 +187,11 @@ export function DrillsView({
         </Text>
       </View>
 
-      {drills.status === 'loading' && drills.drills.length === 0 ? (
-        <ActivityIndicator color={UI.accent} style={styles.loading} />
-      ) : drills.status === 'error' || drills.drills.length === 0 ? (
+      {drills.drills.length === 0 ? (
         <Text allowFontScaling={false} style={[styles.empty, { fontFamily: theme.regularFont }]}>
-          {t(drills.status === 'error' ? 'analysis.drills.error' : 'analysis.drills.empty')}
+          {t('analysis.drillVideosComingSoon', {
+            defaultValue: 'Drill videos coming soon for this shot.',
+          })}
         </Text>
       ) : (
         drills.drills.map((drill) => (
@@ -236,9 +232,11 @@ function DrillCard({ drill, thumb, onPress }: { drill: Drill; thumb: string | nu
             </Text>
           </View>
         </View>
-        <Text allowFontScaling={false} numberOfLines={3} style={[styles.cardSummary, { fontFamily: theme.regularFont }]}>
-          {drill.summary}
-        </Text>
+        {drill.summary.trim() ? (
+          <Text allowFontScaling={false} numberOfLines={3} style={[styles.cardSummary, { fontFamily: theme.regularFont }]}>
+            {drill.summary}
+          </Text>
+        ) : null}
         <View style={styles.cardMeta}>
           <View style={styles.metaItem}>
             <MaterialCommunityIcons name="bullseye-arrow" size={16} color={UI.textMuted} />

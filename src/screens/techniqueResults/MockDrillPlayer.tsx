@@ -150,9 +150,24 @@ export function MockDrillPlayer({ fontFamily, uri, style, testID }: Props) {
   }
 
   function renderStage(full: boolean, attachVideo: boolean) {
+    if (!hasUri) {
+      return (
+        <View
+          style={[styles.playerStage, full ? styles.playerStageFull : null, styles.comingSoonStage]}
+          accessibilityLabel="Video coming soon"
+        >
+          <Text allowFontScaling={false} style={[styles.comingSoonTitle, { fontFamily }]}>
+            Video coming soon
+          </Text>
+          <Text allowFontScaling={false} style={[styles.comingSoonBody, { fontFamily }]}>
+            This progression clip is not available yet.
+          </Text>
+        </View>
+      )
+    }
     return (
       <View style={[styles.playerStage, full ? styles.playerStageFull : null]}>
-        {hasUri && attachVideo ? (
+        {attachVideo ? (
           <Video
             ref={videoRef}
             style={StyleSheet.absoluteFill}
@@ -336,4 +351,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   clock: { color: '#FFFFFF', fontSize: 12, minWidth: 58, textAlign: 'right' },
+  comingSoonStage: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    gap: 8,
+  },
+  comingSoonTitle: { color: '#FFFFFF', fontSize: 16, textAlign: 'center' },
+  comingSoonBody: { color: 'rgba(255,255,255,0.65)', fontSize: 13, lineHeight: 18, textAlign: 'center' },
 })

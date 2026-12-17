@@ -24,3 +24,7 @@ dist-web/
 e2e/.auth/
 test-results/
 playwright-report/
+
+# Local drill video staging. Served from Railway, never commit.
+drillsMEDIA/
+
