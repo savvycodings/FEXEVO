@@ -1099,6 +1099,7 @@ export function ActivitiesVideoAnalysis({
           }
           fps={aiSnapshot?.biomechanicsSummary?.timing?.fps ?? null}
           viewId={aiSnapshot?.viewId ?? null}
+          shotLabel={session.shotLabel ?? shotTitle}
           errors={aiSections?.technicalErrors ?? []}
           initialPart={smart3dPart}
           initialLayer={smart3dLayer}

@@ -3016,6 +3016,7 @@ export function Technique() {
             }
             fps={biomechanicsSummary?.timing?.fps ?? null}
             viewId={userShot?.viewId ?? null}
+            shotLabel={userShot?.shotLabel ?? proReferenceShot}
             errors={technicalErrorsList}
             initialPart={smart3dPart}
             initialLayer={smart3dLayer}
