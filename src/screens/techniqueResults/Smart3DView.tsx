@@ -131,6 +131,8 @@ type Props = {
   fps?: number | null
   /** Camera the shot was filmed from, so Front and Side seek the matching side of the orbit. */
   viewId?: string | null
+  /** Declared or analysed shot. Compare uses this to pick the authored Ideal Form swing. */
+  shotLabel?: string | null
   /** Coach technical-error lines — same issue coloring as View Angles. */
   errors?: string[]
   /** Compare → Drill exercises CTA. */
@@ -472,6 +474,7 @@ export function Smart3DView({
   impactFrame = null,
   fps = null,
   viewId = null,
+  shotLabel = null,
   errors = [],
   onDrills,
   initialPart = null,
@@ -1521,6 +1524,7 @@ export function Smart3DView({
               idealImpactFrame={idealPro?.impactFrame ?? null}
               idealFps={idealPro?.fps ?? fps}
               idealStrokeOverride={idealPro?.stroke}
+              idealShotLabel={shotLabel ?? contactJoints?.shotLabel ?? null}
               showDebugStick={showDebugStick}
               showRacket={false}
               homeYaw={homeYaw}

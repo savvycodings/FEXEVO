@@ -43,6 +43,8 @@ import {
 import { measureRigCalibration, type RigCalibration } from './smart3dRigCalib'
 import { lerpRootTravelMeters, strokeRootRef } from './smart3dRootTravel'
 import { useSmart3DViewport } from './smart3dViewport'
+import { IdealAuthoredFigure } from './IdealAuthoredFigure'
+import { authoredDurationSeconds, authoredShotName, loadAuthoredLibrary } from './idealAuthoredMotion'
 import { Smart3DJointInspector, type Inspection, type JointStatus } from './Smart3DJointInspector'
 import { makeNativeJointProbe } from './smart3dJointVisibility'
 import { FIT, MAX_ZOOM, MIN_ZOOM, clampPitch, orbitCamera, type Smart3DCrop } from './smart3dCameraMath'
@@ -834,6 +836,11 @@ type Props = {
   idealImpactFrame?: number | null
   idealFps?: number | null
   idealStrokeOverride?: Partial<StrokeWindow> | null
+  /**
+   * Compare only. When this shot has an authored Ideal Form swing, the right-hand figure plays
+   * that swing. Your Shot is unchanged. Left-handed shots keep the previous Ideal Form.
+   */
+  idealShotLabel?: string | null
   /** Show MediaPipe stick parented to Your Shot figure (DEV / QA). */
   showDebugStick?: boolean
   /** Attach padel racket proxy to the striking hand. */
@@ -870,6 +877,7 @@ export function Smart3DModels({
   idealImpactFrame = null,
   idealFps = null,
   idealStrokeOverride = null,
+  idealShotLabel = null,
   showDebugStick = false,
   showRacket = false,
   homeYaw = Math.PI,
@@ -882,7 +890,8 @@ export function Smart3DModels({
   const [playT, setPlayT] = useState(clock.current.t)
   /** Default 1× = real video pace; tap for 0.5× slow motion. */
   const [playRate, setPlayRate] = useState<PlayRate>(DEFAULT_PLAY_RATE)
-  const [ready, setReady] = useState(0)
+  const [playerReady, setPlayerReady] = useState(false)
+  const [idealReady, setIdealReady] = useState(false)
   const cameraWindow = useRef<CameraWindow>({ crop: view.current.crop ?? FIT, pitch: view.current.pitch ?? 0 })
   const [inspection, setInspection] = useState<Inspection>(null)
   const [jointStatus, setJointStatus] = useState<JointStatus>('visible')
@@ -920,12 +929,34 @@ export function Smart3DModels({
    * over the longer of the two swings, and the shorter one simply holds its finish pose until
    * the loop restarts. (No contact warp — that stretched one swing to fit the other.)
    */
+  const authoredName =
+    arrangement === 'side' && racketSide === 'RIGHT' ? authoredShotName(idealShotLabel) : null
+  const [authoredSeconds, setAuthoredSeconds] = useState<number | null>(null)
+  useEffect(() => {
+    if (!authoredName) {
+      setAuthoredSeconds(null)
+      return
+    }
+    let cancelled = false
+    loadAuthoredLibrary()
+      .then((library) => {
+        const clip = library[authoredName]
+        if (!cancelled) setAuthoredSeconds(clip ? authoredDurationSeconds(clip) : null)
+      })
+      .catch(() => {
+        if (!cancelled) setAuthoredSeconds(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [authoredName])
   const idealSwingSeconds = useMemo(
     () =>
-      idealPoseFrames?.length
+      authoredSeconds ??
+      (idealPoseFrames?.length
         ? swingDurationSeconds(idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride)
-        : swingSeconds,
-    [idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride, swingSeconds]
+        : swingSeconds),
+    [authoredSeconds, idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride, swingSeconds]
   )
   const totalSwingSeconds = Math.max(swingSeconds, idealSwingSeconds)
   const durationsRef = useRef({ player: swingSeconds, ideal: idealSwingSeconds, total: totalSwingSeconds })
@@ -957,9 +988,20 @@ export function Smart3DModels({
     })
   }
 
-  useEffect(() => {
-    setReady(0)
-  }, [gender, playerGltf, idealGltf])
+  const playerSource = playerGltf ?? null
+  const idealSource = authoredName ?? idealGltf ?? null
+  const [seenPlayerSource, setSeenPlayerSource] = useState(playerSource)
+  const [seenIdealSource, setSeenIdealSource] = useState(idealSource)
+  if (playerSource !== seenPlayerSource) {
+    // Only the figure whose source changed reports again. Resetting both leaves
+    // the other side loaded but silent, so Compare never leaves the spinner.
+    setSeenPlayerSource(playerSource)
+    setPlayerReady(false)
+  }
+  if (idealSource !== seenIdealSource) {
+    setSeenIdealSource(idealSource)
+    setIdealReady(false)
+  }
 
   useEffect(() => {
     if (!orbitEnabled) onPinchActiveChange?.(false)
@@ -1034,7 +1076,10 @@ export function Smart3DModels({
     view.current.kick?.()
   }
 
-  const loading = ready < 2
+  const loading = !playerReady || !idealReady
+  useEffect(() => {
+    if (!loading) view.current.kick?.()
+  }, [loading, view])
   const span = side ? SIDE_X * 2 + FIGURE_W : FIGURE_W
   const playerX = side ? -SIDE_X : 0
   const idealX = side ? SIDE_X : 0
@@ -1078,6 +1123,7 @@ export function Smart3DModels({
             <ambientLight intensity={1.1} />
             <directionalLight position={[2, 4, 5]} intensity={2.2} />
             <directionalLight position={[-3, 2, -4]} intensity={1.2} color="#7AB8FF" />
+            <group visible={!loading}>
             {side ? (
               <>
                 <Floor x={-SIDE_X} />
@@ -1086,8 +1132,10 @@ export function Smart3DModels({
             ) : (
               <Floor x={0} />
             )}
-            {idealGltf && playerGltf ? (
+            </group>
+            {playerGltf && (idealGltf || authoredName) ? (
               <Suspense fallback={null}>
+                <group visible={!loading}>
                 <Figure
                   gltf={playerGltf}
                   inspectBone={inspection?.role === 'player' ? inspection.bone : undefined}
@@ -1106,29 +1154,43 @@ export function Smart3DModels({
                   strokeOverride={strokeOverride}
                   showDebugStick={showDebugStick}
                   showRacket={showRacket}
-                  onReady={() => setReady((n) => n + 1)}
+                  onReady={() => setPlayerReady(true)}
                 />
-                <Figure
-                  gltf={idealGltf}
-                  inspectBone={inspection?.role === 'ideal' ? inspection.bone : undefined}
-                  onJointStatus={setJointStatus}
-                  x={idealX}
-                  ghost={false}
-                  silver
-                  track={idealTrack}
-                  boneTrack={idealBoneTrack}
-                  clock={clock}
-                  view={view}
-                  mapTime={mapIdealTime}
-                  poseFrames={idealPoseFrames}
-                  impactFrame={idealImpactFrame}
-                  fps={idealFps}
-                  racketSide={racketSide}
-                  strokeOverride={idealStrokeOverride}
-                  showDebugStick={showDebugStick}
-                  showRacket={showRacket}
-                  onReady={() => setReady((n) => n + 1)}
-                />
+                </group>
+                <group visible={!loading}>
+                {authoredName ? (
+                  <IdealAuthoredFigure
+                    clipName={authoredName}
+                    x={idealX}
+                    clock={clock}
+                    mapTime={mapIdealTime}
+                    view={view}
+                    onReady={() => setIdealReady(true)}
+                  />
+                ) : idealGltf ? (
+                  <Figure
+                    gltf={idealGltf}
+                    inspectBone={inspection?.role === 'ideal' ? inspection.bone : undefined}
+                    onJointStatus={setJointStatus}
+                    x={idealX}
+                    ghost={false}
+                    silver
+                    track={idealTrack}
+                    boneTrack={idealBoneTrack}
+                    clock={clock}
+                    view={view}
+                    mapTime={mapIdealTime}
+                    poseFrames={idealPoseFrames}
+                    impactFrame={idealImpactFrame}
+                    fps={idealFps}
+                    racketSide={racketSide}
+                    strokeOverride={idealStrokeOverride}
+                    showDebugStick={showDebugStick}
+                    showRacket={showRacket}
+                    onReady={() => setIdealReady(true)}
+                  />
+                ) : null}
+                </group>
               </Suspense>
             ) : null}
           </Canvas>
@@ -1142,7 +1204,7 @@ export function Smart3DModels({
           {...(orbitEnabled ? viewport.panHandlers : {})}
         />
         {loading ? (
-          <View pointerEvents="none" style={styles.center}>
+          <View pointerEvents="none" style={[styles.center, styles.loadingCover]}>
             <ActivityIndicator size="small" color="#7AECFF" />
           </View>
         ) : null}
@@ -1279,6 +1341,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
+  loadingCover: { backgroundColor: BG },
   note: { color: '#BFE6FF', fontSize: 13, textAlign: 'center' },
   scrubWrap: { paddingHorizontal: 8, gap: 4 },
   scrubTrack: {
