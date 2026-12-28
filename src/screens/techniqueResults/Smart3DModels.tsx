@@ -44,7 +44,7 @@ import { measureRigCalibration, type RigCalibration } from './smart3dRigCalib'
 import { lerpRootTravelMeters, strokeRootRef } from './smart3dRootTravel'
 import { useSmart3DViewport } from './smart3dViewport'
 import { IdealAuthoredFigure } from './IdealAuthoredFigure'
-import { authoredDurationSeconds, authoredShotName, loadAuthoredLibrary } from './idealAuthoredMotion'
+import { authoredShotName } from './idealAuthoredMotion'
 import { Smart3DJointInspector, type Inspection, type JointStatus } from './Smart3DJointInspector'
 import { makeNativeJointProbe } from './smart3dJointVisibility'
 import { FIT, MAX_ZOOM, MIN_ZOOM, clampPitch, orbitCamera, type Smart3DCrop } from './smart3dCameraMath'
@@ -837,10 +837,14 @@ type Props = {
   idealFps?: number | null
   idealStrokeOverride?: Partial<StrokeWindow> | null
   /**
-   * Compare only. When this shot has an authored Ideal Form swing, the right-hand figure plays
-   * that swing. Your Shot is unchanged. Left-handed shots keep the previous Ideal Form.
+   * Compare only. When this shot is one of the nine Ideal Form swings, the right-hand figure
+   * keeps the clean Ideal model and follows the matched ideal-form pose. Your Shot is unchanged.
    */
   idealShotLabel?: string | null
+  /** Matched ideal-form stroke. Grip follows this swing, not the player's label. */
+  idealGripLabel?: string | null
+  /** False until the matched ideal-form pose request has finished, successfully or not. */
+  idealPoseSettled?: boolean
   /** Show MediaPipe stick parented to Your Shot figure (DEV / QA). */
   showDebugStick?: boolean
   /** Attach padel racket proxy to the striking hand. */
@@ -878,6 +882,8 @@ export function Smart3DModels({
   idealFps = null,
   idealStrokeOverride = null,
   idealShotLabel = null,
+  idealGripLabel = null,
+  idealPoseSettled = true,
   showDebugStick = false,
   showRacket = false,
   homeYaw = Math.PI,
@@ -931,32 +937,14 @@ export function Smart3DModels({
    */
   const authoredName =
     arrangement === 'side' && racketSide === 'RIGHT' ? authoredShotName(idealShotLabel) : null
-  const [authoredSeconds, setAuthoredSeconds] = useState<number | null>(null)
-  useEffect(() => {
-    if (!authoredName) {
-      setAuthoredSeconds(null)
-      return
-    }
-    let cancelled = false
-    loadAuthoredLibrary()
-      .then((library) => {
-        const clip = library[authoredName]
-        if (!cancelled) setAuthoredSeconds(clip ? authoredDurationSeconds(clip) : null)
-      })
-      .catch(() => {
-        if (!cancelled) setAuthoredSeconds(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [authoredName])
+  const idealPoseReady = Boolean(idealPoseFrames?.length)
+  const usePoseIdeal = Boolean(authoredName && idealPoseReady)
   const idealSwingSeconds = useMemo(
     () =>
-      authoredSeconds ??
-      (idealPoseFrames?.length
+      idealPoseFrames?.length
         ? swingDurationSeconds(idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride)
-        : swingSeconds),
-    [authoredSeconds, idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride, swingSeconds]
+        : swingSeconds,
+    [idealPoseFrames, idealImpactFrame, idealFps, racketSide, idealStrokeOverride, swingSeconds]
   )
   const totalSwingSeconds = Math.max(swingSeconds, idealSwingSeconds)
   const durationsRef = useRef({ player: swingSeconds, ideal: idealSwingSeconds, total: totalSwingSeconds })
@@ -989,7 +977,11 @@ export function Smart3DModels({
   }
 
   const playerSource = playerGltf ?? null
-  const idealSource = authoredName ?? idealGltf ?? null
+  const idealSource = usePoseIdeal
+    ? `pose:${authoredName}`
+    : authoredName && !idealPoseSettled
+      ? `wait:${authoredName}`
+      : (idealGltf ?? null)
   const [seenPlayerSource, setSeenPlayerSource] = useState(playerSource)
   const [seenIdealSource, setSeenIdealSource] = useState(idealSource)
   if (playerSource !== seenPlayerSource) {
@@ -1133,7 +1125,7 @@ export function Smart3DModels({
               <Floor x={0} />
             )}
             </group>
-            {playerGltf && (idealGltf || authoredName) ? (
+            {playerGltf && (idealGltf || usePoseIdeal || (authoredName && !idealPoseSettled)) ? (
               <Suspense fallback={null}>
                 <group visible={!loading}>
                 <Figure
@@ -1158,16 +1150,21 @@ export function Smart3DModels({
                 />
                 </group>
                 <group visible={!loading}>
-                {authoredName ? (
+                {usePoseIdeal && idealPoseFrames ? (
                   <IdealAuthoredFigure
-                    clipName={authoredName}
+                    shotName={idealGripLabel || authoredName!}
+                    poseFrames={idealPoseFrames}
+                    impactFrame={idealImpactFrame}
+                    fps={idealFps}
+                    racketSide={racketSide}
+                    strokeOverride={idealStrokeOverride}
                     x={idealX}
                     clock={clock}
                     mapTime={mapIdealTime}
                     view={view}
                     onReady={() => setIdealReady(true)}
                   />
-                ) : idealGltf ? (
+                ) : authoredName && !idealPoseSettled ? null : idealGltf ? (
                   <Figure
                     gltf={idealGltf}
                     inspectBone={inspection?.role === 'ideal' ? inspection.bone : undefined}
