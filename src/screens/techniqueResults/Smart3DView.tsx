@@ -526,6 +526,7 @@ export function Smart3DView({
     [poseFrames, impactFrame, fps, strikingSide]
   )
   /** Matched Neon train_sample MediaPipe sequence for Ideal Form (Compare/Overlay). */
+  const [idealPoseSettled, setIdealPoseSettled] = useState(false)
   const [idealPro, setIdealPro] = useState<{
     frames: PoseFrameRow[]
     impactFrame: number | null
@@ -545,9 +546,11 @@ export function Smart3DView({
   useEffect(() => {
     if (!analysisId) {
       setIdealPro(null)
+      setIdealPoseSettled(true)
       return
     }
     let cancelled = false
+    setIdealPoseSettled(false)
     ;(async () => {
       try {
         const res = await authClient.$fetch(`/technique/analysis/${analysisId}/smart3d-ideal-pose`, {
@@ -610,6 +613,8 @@ export function Smart3DView({
           setIdealPro(null)
           if (__DEV__) console.warn('[smart3d] ideal pro pose fetch failed', e)
         }
+      } finally {
+        if (!cancelled) setIdealPoseSettled(true)
       }
     })()
     return () => {
@@ -1525,6 +1530,8 @@ export function Smart3DView({
               idealFps={idealPro?.fps ?? fps}
               idealStrokeOverride={idealPro?.stroke}
               idealShotLabel={shotLabel ?? contactJoints?.shotLabel ?? null}
+              idealGripLabel={idealPro?.strokeLabel ?? shotLabel ?? contactJoints?.shotLabel ?? null}
+              idealPoseSettled={idealPoseSettled}
               showDebugStick={showDebugStick}
               showRacket={false}
               homeYaw={homeYaw}
