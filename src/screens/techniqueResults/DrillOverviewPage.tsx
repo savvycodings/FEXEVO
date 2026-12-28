@@ -3,7 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { getThumbnailAsync } from 'expo-video-thumbnails'
 import { ThemeContext } from '../../context'
-import { PrimaryFill, UI } from '../../components/ui'
+import { UI } from '../../components/ui'
 import { LocalSvgAsset, prefetchSvgAssets } from '../../components/LocalSvgAsset'
 import { MockDrillPlayer } from './MockDrillPlayer'
 import { getDrillMediaPack, type DrillMediaPack, type DrillStepMedia } from './drillMedia'
@@ -255,24 +255,6 @@ export function DrillOverviewPage({
         <View style={styles.actions}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Start Full Drill"
-            style={styles.startBtn}
-            onPress={onNext}
-            testID="drill-overview-start"
-          >
-            <PrimaryFill radius={UI.radiusPill} />
-            <View style={styles.startCluster}>
-              <View style={styles.playBadge}>
-                <Ionicons name="play" size={16} color="#FFFFFF" style={styles.playIcon} />
-              </View>
-              <Text allowFontScaling={false} style={[styles.startLabel, { fontFamily: fontSemi }]}>
-                Start Full Drill
-              </Text>
-              <Ionicons name="arrow-forward" size={22} color={UI.btnPrimaryText} />
-            </View>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
             accessibilityLabel="Next"
             style={styles.nextBtn}
             onPress={onNext}
@@ -478,35 +460,6 @@ const styles = StyleSheet.create({
   focusBody: { color: UI.text, fontSize: 13, lineHeight: 17 },
 
   actions: { gap: 12 },
-  startBtn: {
-    width: '100%',
-    height: UI.buttonHeight,
-    borderRadius: UI.radiusPill,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  /** Play + label + arrow as one centered cluster (not pinned to the left edge). */
-  startCluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    zIndex: 1,
-  },
-  playBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#050B1A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playIcon: { marginLeft: 2 },
-  startLabel: {
-    color: UI.btnPrimaryText,
-    fontSize: 18,
-  },
   nextBtn: {
     height: UI.buttonHeight,
     borderRadius: UI.radiusPill,

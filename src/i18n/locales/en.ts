@@ -342,6 +342,7 @@ export const en = {
       declining: "Your performance dipped.",
       steady: "Your performance is steady.",
       latest: "Latest Analysis",
+      coachReview: "Coach Review",
       viewAll: "View all",
       today: "Today",
     },
@@ -519,6 +520,7 @@ export const en = {
     metrics: "Metrics",
     proReference: "Ideal Form",
     viewAngles: "View Angles",
+    viewVideo: "View Video",
     viewAnglesPage: {
       shotFallback: "Your shot",
       joints: {

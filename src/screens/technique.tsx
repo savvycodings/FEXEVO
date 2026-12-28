@@ -559,6 +559,10 @@ export function Technique() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analyzeAfterShot, shotPickerOpen])
   const [sendVideoToCoach, setSendVideoToCoach] = useState(false)
+  const sendVideoToCoachRef = useRef(false)
+  useEffect(() => {
+    sendVideoToCoachRef.current = sendVideoToCoach
+  }, [sendVideoToCoach])
   const [userShot, setUserShot] = useState<UserShotDeclaration | null>(null)
   const pickVideoRef = useRef<(() => Promise<void>) | null>(null)
   const pickerBusyRef = useRef(false)
@@ -1198,14 +1202,13 @@ export function Technique() {
       if (generation !== coachFetchGeneration.current) return
 
       const raw = (res as { data?: unknown })?.data ?? res
-      if (
-        raw &&
+      const failed =
+        !!raw &&
         typeof raw === 'object' &&
         'error' in raw &&
         !Array.isArray((raw as { coaches?: unknown }).coaches)
-      ) {
-        setAssignedCoach(null)
-        setSendVideoToCoach(false)
+      if (failed) {
+        // A failed refresh must not wipe a coach that already loaded.
         setCoachBannerLoaded(true)
         return
       }
@@ -1216,8 +1219,6 @@ export function Technique() {
       }
       const list = body?.coaches
       if (!Array.isArray(list)) {
-        setAssignedCoach(null)
-        setSendVideoToCoach(false)
         setCoachBannerLoaded(true)
         return
       }
@@ -1239,8 +1240,6 @@ export function Technique() {
       setCoachBannerLoaded(true)
     } catch {
       if (generation !== coachFetchGeneration.current) return
-      setAssignedCoach(null)
-      setSendVideoToCoach(false)
       setCoachBannerLoaded(true)
     }
   }, [])
@@ -1803,9 +1802,17 @@ export function Technique() {
     resumeDeclaredCapture()
   }, [route.params?.declaredAt, resumeDeclaredCapture])
 
+  useEffect(() => {
+    if (route.params?.startCoachUpload == null) return
+    sendVideoToCoachRef.current = true
+    setSendVideoToCoach(true)
+    startHowToFlow('gallery')
+    navigation.setParams({ startCoachUpload: undefined })
+  }, [navigation, route.params?.startCoachUpload])
+
   async function uploadVideo(uri: string, fileName: string, mimeType: string): Promise<void> {
     try {
-      console.log('[Technique] Upload started', { fileName, mimeType, sendVideoToCoach })
+      console.log('[Technique] Upload started', { fileName, mimeType, sendVideoToCoach: sendVideoToCoachRef.current })
       setUploading(true)
       setUploadProgress(0)
       setUploadError(null)
@@ -1816,7 +1823,7 @@ export function Technique() {
         uri,
         fileName,
         mimeType,
-        sendVideoToCoach,
+        sendVideoToCoach: sendVideoToCoachRef.current,
         apiBase: API_BASE,
         onProgress: setUploadProgress,
       })
@@ -1824,7 +1831,7 @@ export function Technique() {
       console.log('[Technique] Upload success', {
         id: data.id,
         url: data.url ? `${data.url.slice(0, 50)}...` : '',
-        sendVideoToCoach,
+        sendVideoToCoach: sendVideoToCoachRef.current,
         dimensions: data.width && data.height ? `${data.width}x${data.height}` : 'unknown',
       })
 
@@ -2464,7 +2471,7 @@ export function Technique() {
         onSendVideoToCoachChange={setSendVideoToCoach}
         interactionBusy={uploading}
         onPressCoach={() =>
-          navigation.navigate('CoachDetail', {
+          navigation.navigate('StudentCoachReviews', {
             coachId: assignedCoach.id,
             coachName: assignedCoach.name,
             coachImageUri: assignedCoach.imageUri,
@@ -3321,7 +3328,15 @@ export function Technique() {
             onCloud={() => startHowToFlow('cloud')}
             onViewActivities={openActivitiesTab}
             onHasHistory={setHomeHasHistory}
-            coach={homeHasHistory ? coachBanner : null}
+            coach={coachBanner}
+            onViewCoachReviews={() => {
+              if (!assignedCoach) return
+              navigation.navigate('StudentCoachReviews', {
+                coachId: assignedCoach.id,
+                coachName: assignedCoach.name,
+                coachImageUri: assignedCoach.imageUri,
+              })
+            }}
             viewportHeight={effectiveScrollBodyH}
           />
         ) : null}

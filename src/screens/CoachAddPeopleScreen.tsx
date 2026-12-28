@@ -18,6 +18,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { ThemeContext } from '../context'
 import { useTranslation } from 'react-i18next'
 import { Header } from '../components'
+import { StudentConfirmModal } from '../components/StudentConfirmModal'
 import { getCachedProfile } from '../lib/profile-cache'
 import { DOMAIN, mainHeaderKeyboardOffset } from '../../constants'
 import { authClient } from '../lib/auth-client'
@@ -57,6 +58,7 @@ export function CoachAddPeopleScreen() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [addingUserId, setAddingUserId] = useState<string | null>(null)
+  const [pendingAdd, setPendingAdd] = useState<DirectoryUser | null>(null)
   const styles = useMemo(() => getStyles(theme), [theme])
 
   const filtered = useMemo(() => {
@@ -134,33 +136,38 @@ export function CoachAddPeopleScreen() {
   }
 
   const onPickPerson = useCallback(
-    async (u: DirectoryUser) => {
+    (u: DirectoryUser) => {
       if (addingUserId) return
-      setAddingUserId(u.id)
-      try {
-        const res = await authClient
-          .$fetch<{ ok?: boolean; error?: string }>('/profile/coach-students', {
-            method: 'POST',
-            body: { studentUserId: u.id } as Record<string, string>,
-          })
-          .catch((err) => ({ error: err?.message || 'Request failed' } as { error: string }))
-        const body = ((res as { data?: unknown })?.data ?? res) as {
-          ok?: boolean
-          error?: string
-        }
-        if (!body?.ok) {
-          Alert.alert(t('coachFlow.couldNotAddStudent'), body?.error || t('coachFlow.couldNotAddStudent'))
-          return
-        }
-        Alert.alert(t('coachFlow.studentAdded'), t('coachFlow.studentAddedBody', { name: u.name }), [
-          { text: t('commonAlerts.ok'), onPress: () => navigation.goBack() },
-        ])
-      } finally {
-        setAddingUserId(null)
-      }
+      setPendingAdd(u)
     },
-    [addingUserId, navigation]
+    [addingUserId]
   )
+
+  const onConfirmAdd = useCallback(async () => {
+    const u = pendingAdd
+    if (!u || addingUserId) return
+    setAddingUserId(u.id)
+    try {
+      const res = await authClient
+        .$fetch<{ ok?: boolean; error?: string }>('/profile/coach-students', {
+          method: 'POST',
+          body: { studentUserId: u.id } as Record<string, string>,
+        })
+        .catch((err) => ({ error: err?.message || 'Request failed' } as { error: string }))
+      const body = ((res as { data?: unknown })?.data ?? res) as {
+        ok?: boolean
+        error?: string
+      }
+      if (!body?.ok) {
+        Alert.alert(t('coachFlow.couldNotAddStudent'), body?.error || t('coachFlow.couldNotAddStudent'))
+        return
+      }
+      setPendingAdd(null)
+      navigation.goBack()
+    } finally {
+      setAddingUserId(null)
+    }
+  }, [addingUserId, navigation, pendingAdd, t])
 
   const renderRow = useCallback(
     ({ item }: { item: DirectoryUser }) => {
@@ -170,7 +177,7 @@ export function CoachAddPeopleScreen() {
         <TouchableOpacity
           style={styles.row}
           activeOpacity={0.85}
-          onPress={() => void onPickPerson(item)}
+          onPress={() => onPickPerson(item)}
           disabled={!!addingUserId}
           accessibilityLabel={t('coachAdd.addPerson', { name: item.name })}
         >
@@ -275,6 +282,18 @@ export function CoachAddPeopleScreen() {
         )}
       </View>
       </KeyboardAvoidingView>
+      <StudentConfirmModal
+        visible={pendingAdd != null}
+        title={t('myCoach.addTitle')}
+        body={t('myCoach.addBody')}
+        cancelLabel={t('myCoach.confirmCancel')}
+        confirmLabel={t('myCoach.confirmOk')}
+        confirming={addingUserId != null}
+        onCancel={() => {
+          if (!addingUserId) setPendingAdd(null)
+        }}
+        onConfirm={() => void onConfirmAdd()}
+      />
     </View>
   )
 }

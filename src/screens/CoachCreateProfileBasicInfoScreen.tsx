@@ -151,6 +151,8 @@ export function CoachCreateProfileBasicInfoScreen() {
   const [avatarUri, setAvatarUri] = useState<string | null>(null)
   const [hydrated, setHydrated] = useState(false)
   const cityInputRef = useRef<TextInput>(null)
+  /** Once the user edits the name, an empty field must stay empty so they can retype. */
+  const nameEditedRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -176,6 +178,7 @@ export function CoachCreateProfileBasicInfoScreen() {
   }, [])
 
   useEffect(() => {
+    if (nameEditedRef.current) return
     if (!fullName && profileName?.trim()) setFullName(profileName.trim())
   }, [fullName, profileName])
 
@@ -363,7 +366,10 @@ export function CoachCreateProfileBasicInfoScreen() {
               <TextInput
                 allowFontScaling={false}
                 value={fullName}
-                onChangeText={setFullName}
+                onChangeText={(value) => {
+                  nameEditedRef.current = true
+                  setFullName(value)
+                }}
                 placeholder={t('coachCreateProfile.fullName')}
                 placeholderTextColor="#86A7D2"
                 style={[styles.fieldInput, { fontFamily: theme.regularFont }]}

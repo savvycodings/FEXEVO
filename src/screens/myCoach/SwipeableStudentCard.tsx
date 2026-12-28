@@ -12,31 +12,36 @@ import {
 import { PrimaryFill, UI } from '../../components/ui'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useSharedValue, useAnimatedStyle, withSpring, runOnJS } from 'react-native-reanimated'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { useTranslation } from 'react-i18next'
 import { LocalSvgAsset } from '../../components/LocalSvgAsset'
+import { DEFAULT_PROFILE_PICTURE } from '../../lib/defaultProfilePicture'
 import type { MyCoachStudent } from './types'
 import { MyCoachScoreRing } from './ScoreRing'
 
 const SWIPE_MSG_SVG = require('../../../assets/mystudents/message.svg')
 const SWIPE_VIDEO_SVG = require('../../../assets/mystudents/videocall.svg')
 const SWIPE_PIN_SVG = require('../../../assets/mystudents/pin.svg')
+const SWIPE_REMOVE_SVG = require('../../../assets/mystudents/remove.svg')
 const STUDENT_PIN_ICON = require('../../../assets/mystudents/pinicon.svg')
 const NEWVIDEO_SVG = require('../../../assets/mystudents/newvideo.svg')
+const STUDENT_MESSAGE_ICON = require('../../../assets/mystudents/student-message.svg')
 const SWIPE_ACTION_ICON_SIZE = 36
-const NEWVIDEO_ROW_ICON = 14
+const NEWVIDEO_ROW_ICON = 12
+const BADGE_ICON = 13
 /** Single badge row under location — fixed height so all cards match. */
 const BADGE_ROW_SLOT_HEIGHT = 18
 const BADGE_ROW_SLOT_MARGIN_TOP = 6
 
 const SPRING_CFG = { damping: 22, stiffness: 220, mass: 0.8 } as const
-const ACTION_BTN_WIDTH = 78
-const ACTION_COUNT = 3
+const ACTION_BTN_WIDTH = 72
+const ACTION_COUNT = 4
 const ACTIONS_WIDTH = ACTION_BTN_WIDTH * ACTION_COUNT
 const BAR_EDGE_WIDTH = 5
 const BAR_EDGE_HEIGHT = 36
 const BAR_EDGE_CENTER_OFFSET = BAR_EDGE_HEIGHT / 2
-const STUDENT_AVATAR_SIZE = 68
+const STUDENT_AVATAR_SIZE = 56
+const STUDENT_AVATAR_RING = 2
+const STUDENT_TILE_HEIGHT = 90
 
 type ThemeFonts = {
   semiBoldFont: string
@@ -81,6 +86,7 @@ export function MyCoachSwipeableStudentCard({
   onOpenChat,
   onOpenProfile,
   onTogglePin,
+  onRemove,
   viewerIsCoach,
   onMakeCoach,
 }: {
@@ -96,6 +102,8 @@ export function MyCoachSwipeableStudentCard({
   onOpenProfile?: (student: MyCoachStudent) => void
   /** Swipe pin / unpin — toggles roster pin and card badge. */
   onTogglePin?: (student: MyCoachStudent) => void
+  /** Swipe “Remove” — asks the parent to confirm, then drop this student. */
+  onRemove?: (student: MyCoachStudent) => void
   viewerIsCoach?: boolean
   onMakeCoach?: (studentUserId: string) => void
 }) {
@@ -104,6 +112,11 @@ export function MyCoachSwipeableStudentCard({
   const startX = useSharedValue(0)
   const cardWidthSV = useSharedValue(0)
   const [cardWidth, setCardWidth] = useState(0)
+  const [avatarFailed, setAvatarFailed] = useState(false)
+
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [student.avatar])
 
   const isOpen = openId === student.id
   const threshold = Math.max(48, cardWidth * 0.35)
@@ -140,6 +153,11 @@ export function MyCoachSwipeableStudentCard({
     onTogglePin?.(student)
   }, [close, onTogglePin, student])
 
+  const onRemovePress = useCallback(() => {
+    close()
+    onRemove?.(student)
+  }, [close, onRemove, student])
+
   const isPinned = student.pinned === true
 
   const pan = Gesture.Pan()
@@ -170,7 +188,7 @@ export function MyCoachSwipeableStudentCard({
   const actionsRowStyle = useAnimatedStyle(() => {
     const swipeT = Math.min(1, Math.max(0, -translateX.value) / ACTIONS_WIDTH)
     return {
-      backgroundColor: swipeT > 0 ? '#E94560' : '#F3F6FB',
+      backgroundColor: swipeT > 0 ? '#E94560' : '#001435',
     }
   })
 
@@ -190,7 +208,10 @@ export function MyCoachSwipeableStudentCard({
   }
 
   const pendingReviewId = student.pendingCoachReviewId ?? null
-  const showBadgeRow = isPinned || student.notiRow !== 'none'
+  const hasNewVideo = student.notiRow !== 'none'
+  const hasUnreadMessage = student.hasUnreadMessage === true
+  const showBadgeRow = isPinned || hasUnreadMessage || hasNewVideo
+  const avatarSource = avatarFailed ? DEFAULT_PROFILE_PICTURE : student.avatar
 
   return (
     <View style={styles.swipeOuter} onLayout={handleLayout}>
@@ -217,13 +238,26 @@ export function MyCoachSwipeableStudentCard({
             onPress={onTogglePin ? onPinPress : () => onSwipeAction('Pin')}
             regularFont={fonts.regularFont}
           />
+          <SwipeActionCell
+            iconModule={SWIPE_REMOVE_SVG}
+            label={t('myCoach.swipeRemove')}
+            onPress={onRemove ? onRemovePress : () => onSwipeAction('Remove')}
+            regularFont={fonts.regularFont}
+          />
         </View>
       </Animated.View>
 
       <GestureDetector gesture={pan}>
         <Animated.View style={[styles.studentCard, cardAnimStyle]}>
           <Pressable onPress={onOpenProfile ? onProfilePress : undefined} accessibilityRole="button">
-            <Image source={student.avatar} style={styles.studentAvatar} resizeMode="cover" />
+            <View style={styles.studentAvatarRing}>
+              <Image
+                source={avatarSource}
+                style={styles.studentAvatar}
+                resizeMode="cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            </View>
           </Pressable>
           <View style={styles.studentInfo}>
             <Pressable onPress={onOpenProfile ? onProfilePress : undefined} accessibilityRole="button">
@@ -238,14 +272,19 @@ export function MyCoachSwipeableStudentCard({
               {showBadgeRow ? (
                 <View style={styles.studentBadgeRow}>
                   {isPinned ? (
-                    <LocalSvgAsset assetModule={STUDENT_PIN_ICON} width={12} height={12} />
-                  ) : student.notiRow === 'pin-msg-noti' ? (
-                    <Ionicons name="pin" size={14} color="#64748B" />
+                    <LocalSvgAsset assetModule={STUDENT_PIN_ICON} width={BADGE_ICON} height={BADGE_ICON} />
                   ) : null}
-                  {student.notiRow === 'pin-msg-noti' ? (
-                    <Ionicons name="chatbubble-outline" size={14} color="#64748B" />
+                  {hasUnreadMessage ? (
+                    <View style={styles.studentMessageBadge}>
+                      <LocalSvgAsset
+                        assetModule={STUDENT_MESSAGE_ICON}
+                        width={BADGE_ICON}
+                        height={BADGE_ICON}
+                      />
+                      <View style={styles.studentMessageDot} />
+                    </View>
                   ) : null}
-                  {student.notiRow !== 'none' ? (
+                  {hasNewVideo ? (
                     <Pressable
                       style={styles.studentNewVideoGroup}
                       onPress={
@@ -255,7 +294,7 @@ export function MyCoachSwipeableStudentCard({
                       }
                       disabled={!pendingReviewId || !onOpenCoachReview}
                       accessibilityRole={pendingReviewId && onOpenCoachReview ? 'button' : undefined}
-                      accessibilityLabel="Open coach video review"
+                      accessibilityLabel={t('myCoach.newVideo')}
                     >
                       <LocalSvgAsset
                         assetModule={NEWVIDEO_SVG}
@@ -267,7 +306,7 @@ export function MyCoachSwipeableStudentCard({
                         numberOfLines={1}
                         style={[styles.studentVideo, { fontFamily: fonts.regularFont }]}
                       >
-                        New video
+                        {t('myCoach.newVideo')}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -291,7 +330,12 @@ export function MyCoachSwipeableStudentCard({
             ) : null}
           </View>
           <View style={styles.studentTrailing}>
-            <MyCoachScoreRing actualScore={student.actualScore} lastScore={student.lastScore} semiBoldFont={fonts.semiBoldFont} />
+            <MyCoachScoreRing
+              actualScore={student.actualScore}
+              lastScore={student.lastScore}
+              semiBoldFont={fonts.semiBoldFont}
+              size={52}
+            />
             <View style={styles.studentBarRightEdge} pointerEvents="none">
               <View style={styles.blueBarEdge} />
             </View>
@@ -353,7 +397,7 @@ const styles = StyleSheet.create({
     height: '100%',
     borderTopRightRadius: 3,
     borderBottomRightRadius: 3,
-    backgroundColor: '#3B82F6',
+    backgroundColor: '#0048FF',
   },
   studentTrailing: {
     flexDirection: 'row',
@@ -387,13 +431,26 @@ const styles = StyleSheet.create({
   studentCard: {
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#F3F6FB',
+    backgroundColor: '#001435',
+    borderWidth: 2,
+    borderColor: '#062C7B',
     paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minHeight: STUDENT_AVATAR_SIZE + 24,
+    height: STUDENT_TILE_HEIGHT,
+    boxShadow: '0px 0px 20px 0px #0048FF80 inset',
+  },
+  studentAvatarRing: {
+    width: STUDENT_AVATAR_SIZE + STUDENT_AVATAR_RING * 2,
+    height: STUDENT_AVATAR_SIZE + STUDENT_AVATAR_RING * 2,
+    borderRadius: (STUDENT_AVATAR_SIZE + STUDENT_AVATAR_RING * 2) / 2,
+    borderWidth: STUDENT_AVATAR_RING,
+    borderColor: '#00BBFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   studentAvatar: {
     width: STUDENT_AVATAR_SIZE,
@@ -403,14 +460,15 @@ const styles = StyleSheet.create({
   },
   studentInfo: {
     flex: 1,
+    minWidth: 0,
   },
   studentName: {
-    color: '#111827',
+    color: '#FFFFFF',
     fontSize: 16,
   },
   studentLocation: {
-    color: '#6B7280',
-    fontSize: 13,
+    color: '#8FA6CC',
+    fontSize: 12,
     marginTop: 1,
   },
   studentBadgeSlot: {
@@ -434,8 +492,22 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   studentVideo: {
-    color: '#9AA2AF',
-    fontSize: 13,
+    color: '#C5D4EE',
+    fontSize: 12,
     flexShrink: 1,
+  },
+  studentMessageBadge: {
+    width: BADGE_ICON + 2,
+    height: BADGE_ICON + 2,
+    justifyContent: 'center',
+  },
+  studentMessageDot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#E60017',
   },
 })

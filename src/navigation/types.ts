@@ -81,6 +81,8 @@ export type CoachStudentChatParams = {
   pendingCoachReviewId?: string | null;
   /** When true, show the “New video” strip under the name (matches My Coach row noti). */
   showNewVideoBadge?: boolean;
+  /** Unread coach ↔ student chat, used for the profile message icon. */
+  hasUnreadMessage?: boolean;
   /**
    * Who the peer is relative to the viewer. `student` (default) = coach viewing a
    * student. `coach` = student viewing their coach (opened from the coach page).
@@ -118,11 +120,19 @@ export type StudentReviewTagParams = StudentShotSelectParams & {
   strokePreset: TrainStrokePreset;
 };
 
+export type CoachStudentUploadParams = CoachStudentChatParams & {
+  shotTitle: string;
+  videoPath: string;
+  analysisId: string | null;
+};
+
 export type MyCoachTabStackParamList = {
   MyCoachMain: undefined;
   /** Coach playlist — opened from My Students (not a bottom tab). */
   CoachPlaylist: undefined;
   StudentProfile: CoachStudentChatParams;
+  /** Coach view of one student upload: raw clip + the same Action Plan the student saw. */
+  CoachStudentUpload: CoachStudentUploadParams;
   StudentShotCategory: StudentShotCategoryParams;
   StudentShotSelect: StudentShotSelectParams;
   StudentReviewTag: StudentReviewTagParams;
@@ -133,6 +143,14 @@ export type MyCoachTabStackParamList = {
 export type AICoachMainParams = {
   userShot?: UserShotDeclaration;
   declaredAt?: number;
+  /** Coach Review page: start the send-to-coach upload flow. */
+  startCoachUpload?: number;
+};
+
+export type StudentCoachReviewsParams = {
+  coachId?: string;
+  coachName?: string;
+  coachImageUri?: string | null;
 };
 
 export type AICoachTabStackParamList = {
@@ -140,6 +158,8 @@ export type AICoachTabStackParamList = {
   StudentShotCategory: StudentShotCategoryParams;
   StudentShotSelect: StudentShotSelectParams;
   StudentReviewTag: StudentReviewTagParams;
+  /** Student: videos sent to their coach, with revisions and comments. */
+  StudentCoachReviews: StudentCoachReviewsParams | undefined;
 };
 
 export type MainTabParamList = {

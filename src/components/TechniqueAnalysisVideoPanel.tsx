@@ -1,4 +1,13 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Animated, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Video, ResizeMode, type AVPlaybackStatus, type AVPlaybackStatusSuccess } from 'expo-av'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -363,13 +372,24 @@ export type TechniqueAnalysisVideoPanelProps = {
   seekTo?: { fraction: number; key: number } | null
   /** Clip pixel size when the player can't report it (expo-av on web often doesn't). */
   naturalSizeHint?: { w: number; h: number } | null
+  /** Playback speed. Defaults to 1. */
+  playbackRate?: number
+}
+
+export type TechniqueAnalysisVideoPanelHandle = {
+  playAsync: () => Promise<void>
+  pauseAsync: () => Promise<void>
+  setRateAsync: (rate: number) => Promise<void>
 }
 
 /**
  * Full-bleed analyzed clip with pose + YOLO racket/ball overlay, play/scrub, and optional legend.
  * Shared by Activities and Technique step 3.
  */
-export function TechniqueAnalysisVideoPanel({
+export const TechniqueAnalysisVideoPanel = forwardRef<
+  TechniqueAnalysisVideoPanelHandle,
+  TechniqueAnalysisVideoPanelProps
+>(function TechniqueAnalysisVideoPanel({
   videoUri,
   videoKey,
   width,
@@ -403,7 +423,8 @@ export function TechniqueAnalysisVideoPanel({
   motionPathColor = MOTION_PATH_COLOR,
   seekTo = null,
   naturalSizeHint = null,
-}: TechniqueAnalysisVideoPanelProps) {
+  playbackRate = 1,
+}, ref) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const videoRef = useRef<Video>(null)
@@ -932,11 +953,27 @@ export function TechniqueAnalysisVideoPanel({
   const progress = Math.min(1, Math.max(0, positionMs / durationMs))
   const isPlaying = playback?.isLoaded === true && playback.isPlaying === true
 
+  useImperativeHandle(ref, () => ({
+    playAsync: async () => {
+      await videoRef.current?.playAsync()
+    },
+    pauseAsync: async () => {
+      await videoRef.current?.pauseAsync()
+    },
+    setRateAsync: async (nextRate: number) => {
+      await videoRef.current?.setRateAsync(nextRate, true)
+    },
+  }))
+
+  useEffect(() => {
+    void videoRef.current?.setRateAsync(playbackRate, true).catch(() => undefined)
+  }, [playbackRate, videoKey])
+
   const togglePlay = useCallback(async () => {
-    const ref = videoRef.current
-    if (!ref) return
-    if (isPlaying) await ref.pauseAsync()
-    else await ref.playAsync()
+    const player = videoRef.current
+    if (!player) return
+    if (isPlaying) await player.pauseAsync()
+    else await player.playAsync()
   }, [isPlaying])
 
   const stacked = playerLayout === 'stacked'
@@ -1314,6 +1351,7 @@ export function TechniqueAnalysisVideoPanel({
         shouldPlay={autoPlay && !interactiveScrub}
         isMuted={autoPlay || interactiveScrub}
         isLooping={isLooping}
+        rate={playbackRate}
         progressUpdateIntervalMillis={33}
         onLoad={(s) => {
           if (s.isLoaded) {
@@ -1499,4 +1537,4 @@ export function TechniqueAnalysisVideoPanel({
       </View>
     </View>
   )
-}
+})
