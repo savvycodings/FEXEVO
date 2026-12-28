@@ -63,10 +63,11 @@ export async function createCoachProfileSection(input: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
-      body: {
+      // Content-Type is set, so better-fetch will not stringify an object body.
+      body: JSON.stringify({
         heading: input.heading,
         body: input.body,
-      },
+      }),
     })
     .catch(() => null)
 
@@ -75,12 +76,19 @@ export async function createCoachProfileSection(input: {
     section?: CoachProfileSection
     error?: string
   }
+  const fetchError = (res as { error?: unknown } | null)?.error
+  const errorMessage =
+    (typeof payload?.error === 'string' && payload.error) ||
+    (typeof fetchError === 'string' && fetchError) ||
+    (fetchError &&
+    typeof fetchError === 'object' &&
+    typeof (fetchError as { message?: unknown }).message === 'string'
+      ? (fetchError as { message: string }).message
+      : '')
 
   const section = normalizeSection(payload?.section)
   if (!section) {
-    throw new Error(
-      typeof payload?.error === 'string' ? payload.error : 'Failed to save section'
-    )
+    throw new Error(errorMessage || 'Failed to save section')
   }
   return section
 }

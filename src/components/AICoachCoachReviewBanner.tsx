@@ -58,6 +58,8 @@ type Props = {
   interactionBusy?: boolean
   /** Opens the coach's profile when the avatar / name area is tapped. */
   onPressCoach?: () => void
+  /** Coach Review page uses the same tile without the send-video switch. */
+  showSendToggle?: boolean
 }
 
 function SendToCoachToggle({
@@ -101,6 +103,7 @@ export function AICoachCoachReviewBanner({
   fonts,
   interactionBusy = false,
   onPressCoach,
+  showSendToggle = true,
 }: Props) {
   const { t } = useTranslation()
   const coachImageUri = assignedCoach.imageUri
@@ -148,29 +151,31 @@ export function AICoachCoachReviewBanner({
           </View>
         </Pressable>
 
-        <View style={styles.switchCol}>
-          <View style={styles.switchLabelCol}>
-            <Text
-              allowFontScaling={false}
-              style={[styles.switchLabel, { fontFamily: fonts.regularFont }]}
-            >
-              {t('coachBanner.sendVideoLine1')}
-            </Text>
-            <Text
-              allowFontScaling={false}
-              style={[styles.switchLabel, { fontFamily: fonts.regularFont }]}
-            >
-              {t('coachBanner.sendVideoLine2')}
-            </Text>
+        {showSendToggle ? (
+          <View style={styles.switchCol}>
+            <View style={styles.switchLabelCol}>
+              <Text
+                allowFontScaling={false}
+                style={[styles.switchLabel, { fontFamily: fonts.regularFont }]}
+              >
+                {t('coachBanner.sendVideoLine1')}
+              </Text>
+              <Text
+                allowFontScaling={false}
+                style={[styles.switchLabel, { fontFamily: fonts.regularFont }]}
+              >
+                {t('coachBanner.sendVideoLine2')}
+              </Text>
+            </View>
+            <View style={styles.toggleClip}>
+              <SendToCoachToggle
+                value={sendVideoToCoach}
+                disabled={interactionBusy}
+                onValueChange={onSendVideoToCoachChange}
+              />
+            </View>
           </View>
-          <View style={styles.toggleClip}>
-            <SendToCoachToggle
-              value={sendVideoToCoach}
-              disabled={interactionBusy}
-              onValueChange={onSendVideoToCoachChange}
-            />
-          </View>
-        </View>
+        ) : null}
       </View>
     </ProLibraryGradientFrame>
   )
@@ -192,6 +197,7 @@ const styles = StyleSheet.create({
     /** Extra inset so the pill toggle never sits in the curved corner / anti-alias bleed zone */
     paddingRight: 18,
     minWidth: 0,
+    minHeight: CARD_MIN_HEIGHT - FRAME_STROKE * 2,
     overflow: 'hidden',
   },
   leftContent: {

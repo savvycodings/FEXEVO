@@ -63,6 +63,8 @@ type Props = {
   onHasHistory: (hasHistory: boolean) => void
   /** Existing-user coach card. Rendered under the metric chips. */
   coach?: ReactNode
+  /** Opens the student Coach Review page from the header above the coach tile. */
+  onViewCoachReviews?: () => void
   /** Measured height of the scroll viewport. The new-user home fits inside it (no scroll). */
   viewportHeight?: number
 }
@@ -89,6 +91,7 @@ export function CoachHome({
   onViewActivities,
   onHasHistory,
   coach,
+  onViewCoachReviews,
   viewportHeight,
 }: Props) {
   const { t, i18n } = useTranslation()
@@ -308,7 +311,30 @@ export function CoachHome({
         />
       ) : null}
 
-      {hasHistory && coach ? <View style={styles.coachSlot}>{coach}</View> : null}
+      {coach ? (
+        <View style={styles.coachSlot}>
+          <View style={styles.latestHead}>
+            <Text
+              allowFontScaling={false}
+              style={[styles.latestTitle, { fontFamily: theme.boldFont ?? theme.semiBoldFont }]}
+            >
+              {t('technique.home.coachReview')}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onViewCoachReviews}
+              hitSlop={8}
+              style={styles.viewAllBtn}
+            >
+              <Text allowFontScaling={false} style={[styles.viewAll, { fontFamily: theme.regularFont }]}>
+                {t('technique.home.viewAll')}
+              </Text>
+              <Ionicons name="chevron-forward" size={14} color={UI.textMuted} />
+            </Pressable>
+          </View>
+          {coach}
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -1259,7 +1285,7 @@ const styles = StyleSheet.create({
   },
   sourceLabel: { flex: 1, color: '#FFFFFF', fontSize: 11, lineHeight: 13, letterSpacing: -0.2 },
   pressed: { opacity: 0.82 },
-  coachSlot: { width: '100%' },
+  coachSlot: { width: '100%', gap: 12 },
   /** Same glass card as onboarding: subtle blue edge, not the bright cyan one. */
   performanceCard: {
     borderRadius: UI.radiusCard,

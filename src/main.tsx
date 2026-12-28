@@ -28,11 +28,13 @@ import {
   CoachWriteReviewScreen,
   CoachReviewSubmittedScreen,
   StudentProfileScreen,
+  CoachStudentUploadScreen,
   StudentShotCategoryScreen,
   StudentShotSelectScreen,
   StudentReviewTagScreen,
   CoachReviewEditorScreen,
   StudentCoachReviewScreen,
+  StudentCoachReviewsScreen,
   StudentSentVideoScreen,
   AdminMembersScreen,
   InviteFriendScreen,
@@ -159,6 +161,7 @@ function MyCoachTabStack() {
       <MyCoachStack.Screen name="MyCoachMain" component={MyCoachScreen} />
       <MyCoachStack.Screen name="CoachPlaylist" component={CoachPlaylistScreen} layout={screenEntranceLayout} />
       <MyCoachStack.Screen name="StudentProfile" component={StudentProfileScreen} />
+      <MyCoachStack.Screen name="CoachStudentUpload" component={CoachStudentUploadScreen} />
       <MyCoachStack.Screen name="StudentShotCategory" component={StudentShotCategoryScreen} />
       <MyCoachStack.Screen name="StudentShotSelect" component={StudentShotSelectScreen} />
       <MyCoachStack.Screen name="StudentReviewTag" component={StudentReviewTagScreen} />
@@ -192,6 +195,7 @@ function AICoachTabStack({ techniqueResetKey }: { techniqueResetKey: number }) {
       <AICoachStack.Screen name="StudentShotCategory" component={StudentShotCategoryScreen} options={SHOT_FLOW_STEP_OPTIONS} />
       <AICoachStack.Screen name="StudentShotSelect" component={StudentShotSelectScreen} options={SHOT_FLOW_STEP_OPTIONS} />
       <AICoachStack.Screen name="StudentReviewTag" component={StudentReviewTagScreen} options={SHOT_FLOW_STEP_OPTIONS} />
+      <AICoachStack.Screen name="StudentCoachReviews" component={StudentCoachReviewsScreen} layout={screenEntranceLayout} />
     </AICoachStack.Navigator>
   )
 }

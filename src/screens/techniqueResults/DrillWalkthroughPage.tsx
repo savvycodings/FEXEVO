@@ -2,7 +2,7 @@ import { useContext, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { ThemeContext } from '../../context'
-import { PrimaryFill, UI } from '../../components/ui'
+import { UI } from '../../components/ui'
 import { LocalSvgAsset, prefetchSvgAssets } from '../../components/LocalSvgAsset'
 import { MockDrillPlayer } from './MockDrillPlayer'
 import { getDrillMediaPack, type DrillMediaPack, type DrillStepMedia } from './drillMedia'
@@ -272,23 +272,6 @@ export function DrillWalkthroughPage({
         </View>
 
         <View style={styles.actions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Start Practice"
-            style={styles.startBtn}
-            testID="drill-walkthrough-start"
-          >
-            <PrimaryFill radius={UI.radiusPill} />
-            <View style={styles.startCluster}>
-              <View style={styles.playBadge}>
-                <Ionicons name="play" size={16} color="#FFFFFF" style={styles.playIcon} />
-              </View>
-              <Text allowFontScaling={false} style={[styles.startLabel, { fontFamily: fontSemi }]}>
-                Start Practice
-              </Text>
-            </View>
-          </Pressable>
-
           <View style={styles.navRow}>
             <Pressable
               accessibilityRole="button"
@@ -564,31 +547,6 @@ const styles = StyleSheet.create({
   },
 
   actions: { gap: 12 },
-  startBtn: {
-    width: '100%',
-    height: UI.buttonHeight,
-    borderRadius: UI.radiusPill,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  startCluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    zIndex: 1,
-  },
-  playBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#050B1A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playIcon: { marginLeft: 2 },
-  startLabel: { color: UI.btnPrimaryText, fontSize: 18 },
   navRow: { flexDirection: 'row', gap: 10 },
   navBtn: {
     flex: 1,

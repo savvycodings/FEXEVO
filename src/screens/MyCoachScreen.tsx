@@ -6,9 +6,9 @@ import {
   ScrollView,
   Image,
   TouchableOpacity,
-  Platform,
   ActivityIndicator,
   Share,
+  Alert,
   type ImageSourcePropType,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -22,11 +22,14 @@ import { getMainStackNavigation } from '../lib/mainStackNavigation'
 import { ThemeContext } from '../context'
 import { useSessionData } from '../context/SessionDataContext'
 import { vercel as defaultTheme } from '../theme'
+import { LinearGradient } from 'expo-linear-gradient'
 import { LocalSvgAsset, prefetchSvgAssets } from '../components/LocalSvgAsset'
+import { UI } from '../components/ui'
 import { NavIconPlaylist } from '../components/NavTabIcons'
 import { ProfileHeroScoreBlock } from '../components/ProfileHeroScoreBlock'
 import { StaggerChildren, usePageFocusKey } from '../components/PageEntrance'
 import { MyCoachSwipeableStudentCard } from './myCoach/SwipeableStudentCard'
+import { StudentConfirmModal } from '../components/StudentConfirmModal'
 import type { MyCoachStudent } from './myCoach/types'
 import {
   loadPinnedStudentIds,
@@ -55,6 +58,7 @@ type ApiCoachStudent = {
   /** Coach-only roster field from user_profile; optional. */
   areaLocation?: string | null
   pendingCoachReviewId?: string | null
+  hasUnreadMessage?: boolean
   coachStudentRole?: string | null
   currentWeekScore?: number | null
   lastWeekScore?: number | null
@@ -74,43 +78,32 @@ const MY_STUDENTS_SVGS = [
   require('../../assets/mystudents/videocall.svg'),
   require('../../assets/mystudents/pin.svg'),
   require('../../assets/mystudents/pinicon.svg'),
+  require('../../assets/mystudents/remove.svg'),
 ] as const
 
 prefetchSvgAssets([...MY_STUDENTS_SVGS])
 
-/** Pill matches former addnewbutton.svg; plus uses addnew.svg (16×16). */
-const ADD_NEW_BTN_OUTER_H = 60
-const ADD_NEW_PILL_H = Math.round((38 / 72) * ADD_NEW_BTN_OUTER_H)
-const ADD_NEW_PILL_MIN_W = Math.round((119 / 72) * ADD_NEW_BTN_OUTER_H)
-const ADD_NEW_ICON_BOX = Math.max(18, Math.round((24 / 72) * ADD_NEW_BTN_OUTER_H))
-const ADD_NEW_LABEL_SIZE = Math.max(14, Math.round((16 / 38) * ADD_NEW_PILL_H))
-const ADD_NEW_BLUE = '#1F6CD0'
+const ADD_NEW_PILL_H = 40
+const ADD_NEW_PILL_W = 128
+const ADD_NEW_ICON_BOX = 20
+const ADD_NEW_LABEL_SIZE = 14
 const ADD_NEW_RING = '#0E2969'
 
 function AddNewStudentButtonPill({ mediumFont }: { mediumFont: string }) {
   const { t } = useTranslation()
   return (
-    <View
-      style={[
-        styles.addNewPill,
-        {
-          height: ADD_NEW_PILL_H,
-          borderRadius: ADD_NEW_PILL_H / 2,
-          minWidth: ADD_NEW_PILL_MIN_W,
-          paddingHorizontal: 12,
-          ...Platform.select({
-            ios: {
-              shadowColor: '#000',
-              shadowOffset: { width: 4, height: 4 },
-              shadowOpacity: 0.1,
-              shadowRadius: 8,
-            },
-            android: { elevation: 6 },
-          }),
-        },
-      ]}
+    <LinearGradient
+      colors={[...UI.btnPrimaryGradient]}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
+      style={styles.addNewPill}
     >
-      <LocalSvgAsset assetModule={ADD_NEW_ICON_SVG} width={ADD_NEW_ICON_BOX} height={ADD_NEW_ICON_BOX} />
+      <LocalSvgAsset
+        assetModule={ADD_NEW_ICON_SVG}
+        width={ADD_NEW_ICON_BOX}
+        height={ADD_NEW_ICON_BOX}
+        strokeColor={UI.btnPrimaryText}
+      />
       <Text
         allowFontScaling={false}
         numberOfLines={1}
@@ -120,13 +113,13 @@ function AddNewStudentButtonPill({ mediumFont }: { mediumFont: string }) {
             fontFamily: mediumFont,
             fontSize: ADD_NEW_LABEL_SIZE,
             lineHeight: Math.round(ADD_NEW_LABEL_SIZE * 1.25),
-            color: ADD_NEW_BLUE,
+            color: UI.btnPrimaryText,
           },
         ]}
       >
         {t('myCoach.addNew')}
       </Text>
-    </View>
+    </LinearGradient>
   )
 }
 
@@ -142,6 +135,8 @@ export function MyCoachScreen() {
   const { onTabFocus, viewerIsCoach, profileName, overallPillarScore } = useSessionData()
 
   const [openStudentId, setOpenStudentId] = useState<string | null>(null)
+  const [removeTarget, setRemoveTarget] = useState<MyCoachStudent | null>(null)
+  const [removingStudent, setRemovingStudent] = useState(false)
   const [students, setStudents] = useState<MyCoachStudent[]>([])
   const [pinnedStudentIds, setPinnedStudentIds] = useState<string[]>([])
   const [studentsLoading, setStudentsLoading] = useState(true)
@@ -200,6 +195,7 @@ export function MyCoachScreen() {
             avatar: coachStudentAvatarSource(s.image),
             notiRow,
             pendingCoachReviewId: s.pendingCoachReviewId ?? null,
+            hasUnreadMessage: s.hasUnreadMessage === true,
             coachStudentRole,
           }
         })
@@ -269,6 +265,7 @@ export function MyCoachScreen() {
       peerImageUri: student.imageUri ?? null,
       pendingCoachReviewId: student.pendingCoachReviewId ?? null,
       showNewVideoBadge: student.notiRow !== 'none',
+      hasUnreadMessage: student.hasUnreadMessage === true,
     }),
     []
   )
@@ -290,6 +287,39 @@ export function MyCoachScreen() {
     },
     [navigation, studentNavParams]
   )
+
+  const onAskRemoveStudent = useCallback((student: MyCoachStudent) => {
+    setOpenStudentId(null)
+    setRemoveTarget(student)
+  }, [])
+
+  const onConfirmRemoveStudent = useCallback(async () => {
+    if (!removeTarget || removingStudent) return
+    setRemovingStudent(true)
+    try {
+      const res = await authClient
+        .$fetch<{ ok?: boolean; error?: string }>(
+          `/profile/coach-students/${encodeURIComponent(removeTarget.id)}`,
+          { method: 'DELETE', headers: { Accept: 'application/json' } }
+        )
+        .catch((err) => ({ error: err?.message || 'Request failed' }))
+      const body = ((res as { data?: unknown })?.data ?? res) as { ok?: boolean; error?: string }
+      if (!body?.ok) {
+        Alert.alert(t('myCoach.couldNotRemoveStudent'), body?.error || t('myCoach.couldNotRemoveStudent'))
+        return
+      }
+      const removedId = removeTarget.id
+      setStudents((prev) => prev.filter((s) => s.id !== removedId))
+      setPinnedStudentIds((prev) => {
+        const next = unpinStudentId(prev, removedId)
+        void savePinnedStudentIds(next)
+        return next
+      })
+      setRemoveTarget(null)
+    } finally {
+      setRemovingStudent(false)
+    }
+  }, [removeTarget, removingStudent, t])
 
   const onTogglePinStudent = useCallback((student: MyCoachStudent) => {
     setOpenStudentId(null)
@@ -337,6 +367,7 @@ export function MyCoachScreen() {
           marginTop={22}
           youPageLayout
           statsMode="follow"
+          premiumCoachShield
           onSharePress={() => void onShareProfile()}
           shareIconModule={YOU_SHARE_ICON}
           shareIconSize={28}
@@ -364,7 +395,7 @@ export function MyCoachScreen() {
                     {
                       height: ADD_NEW_PILL_H,
                       width: ADD_NEW_PILL_H,
-                      borderRadius: ADD_NEW_PILL_H / 2,
+                      borderRadius: 20,
                     },
                   ]}
                 >
@@ -416,12 +447,25 @@ export function MyCoachScreen() {
               onOpenChat={onOpenStudentChat}
               onOpenProfile={onOpenStudentProfile}
               onTogglePin={onTogglePinStudent}
+              onRemove={onAskRemoveStudent}
               viewerIsCoach={viewerIsCoach}
             />
           ))
         )}
         </StaggerChildren>
       </ScrollView>
+      <StudentConfirmModal
+        visible={removeTarget != null}
+        title={t('myCoach.removeTitle')}
+        body={t('myCoach.removeBody')}
+        cancelLabel={t('myCoach.confirmCancel')}
+        confirmLabel={t('myCoach.confirmOk')}
+        confirming={removingStudent}
+        onCancel={() => {
+          if (!removingStudent) setRemoveTarget(null)
+        }}
+        onConfirm={() => void onConfirmRemoveStudent()}
+      />
     </View>
   )
 }
@@ -470,7 +514,7 @@ const styles = StyleSheet.create({
   },
   playlistTouch: {
     justifyContent: 'center',
-    height: ADD_NEW_BTN_OUTER_H,
+    height: ADD_NEW_PILL_H,
   },
   playlistBtn: {
     alignItems: 'center',
@@ -481,15 +525,19 @@ const styles = StyleSheet.create({
   },
   addNewTouch: {
     justifyContent: 'center',
-    height: ADD_NEW_BTN_OUTER_H,
+    height: ADD_NEW_PILL_H,
   },
   addNewPill: {
+    width: ADD_NEW_PILL_W,
+    height: ADD_NEW_PILL_H,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    borderWidth: 2,
-    borderColor: ADD_NEW_RING,
-    backgroundColor: 'transparent',
+    paddingLeft: 12,
+    paddingRight: 12,
+    borderRadius: 20,
+    overflow: 'hidden',
   },
   addNewLabel: {
     flexShrink: 1,

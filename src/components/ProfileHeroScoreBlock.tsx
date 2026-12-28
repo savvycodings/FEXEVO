@@ -10,13 +10,14 @@ import {
 import { ThemeContext } from '../context'
 import { useSessionData } from '../context/SessionDataContext'
 import { ShieldProportionalFrame, fitShieldInBox } from './ShieldProportionalFrame'
+import { PremiumCoachShield } from './PremiumCoachShield'
 import { LocalSvgAsset } from './LocalSvgAsset'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { DualRingGauge } from './DualRingGauge'
 import { useFocusEffect } from '@react-navigation/native'
 import { authClient } from '../lib/auth-client'
-import { fetchFollowState } from '../lib/followsApi'
+import { fetchFollowState, subscribeFollowChanges } from '../lib/followsApi'
 import { fetchFriendCount } from '../lib/friendsApi'
 import { formatCount } from '../lib/formatCount'
 
@@ -56,6 +57,8 @@ type Props = {
   scoreNudgeRight?: number
   /** Players show a Friends count. Coaches keep Following / Followers. */
   statsMode?: 'friends' | 'follow'
+  /** My Students coach hero: gold shield, and the caption under the name reads Premium Coach. */
+  premiumCoachShield?: boolean
 }
 
 const YOU_SHARE_SLOT_MIN = 36
@@ -79,6 +82,7 @@ export function ProfileHeroScoreBlock({
   youPageLayout = false,
   scoreNudgeRight,
   statsMode,
+  premiumCoachShield = false,
 }: Props) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
@@ -112,8 +116,9 @@ export function ProfileHeroScoreBlock({
       return
     }
     void fetchFollowState('coach', followUserId).then((state) => {
-      setFollowingCount(state?.followingCount ?? 0)
-      setFollowerCount(state?.followerCount ?? 0)
+      if (!state) return
+      setFollowingCount(state.followingCount ?? 0)
+      setFollowerCount(state.followerCount ?? 0)
     })
   }, [followUserId, socialMode])
 
@@ -121,9 +126,13 @@ export function ProfileHeroScoreBlock({
     loadSocialCounts()
   }, [loadSocialCounts])
 
+  useEffect(() => subscribeFollowChanges(loadSocialCounts), [loadSocialCounts])
+
   useFocusEffect(
     useCallback(() => {
       loadSocialCounts()
+      const timer = setInterval(loadSocialCounts, 4000)
+      return () => clearInterval(timer)
     }, [loadSocialCounts]),
   )
   const displayScore = playerOverride
@@ -185,9 +194,10 @@ export function ProfileHeroScoreBlock({
               styles.scorePremiumLabel,
               premiumLabelNudgeUp > 0 && { marginTop: -premiumLabelNudgeUp },
               { fontFamily: theme.mediumFont },
+              premiumCoachShield && styles.youPremiumCoach,
             ]}
           >
-            {t('common.premium')}
+            {premiumCoachShield ? t('common.premiumCoach') : t('common.premium')}
           </Text>
         </View>
         <View style={styles.scoreCenterCluster}>
@@ -284,21 +294,31 @@ export function ProfileHeroScoreBlock({
               youPageLayout ? { width: shieldFit.width } : { width: colW },
             ]}
           >
-            <ShieldProportionalFrame
-              maxWidth={shieldFit.width}
-              maxHeight={heroH}
-              style={youPageLayout ? styles.shieldFrameYou : undefined}
-              variant="small"
-              coachName={displayName}
-              coachImageUri={displayImageUri}
-              flagCode={displayAreaLocation}
-              showName={false}
-              showScore={false}
-              showCrest={false}
-              showFlag
-              showPillarScores
-              ratingUserId={ratingUserId}
-            />
+            {premiumCoachShield ? (
+              <PremiumCoachShield
+                width={shieldFit.width}
+                coachName={displayName}
+                coachImageUri={displayImageUri}
+                flagCode={displayAreaLocation}
+                ratingUserId={ratingUserId}
+              />
+            ) : (
+              <ShieldProportionalFrame
+                maxWidth={shieldFit.width}
+                maxHeight={heroH}
+                style={youPageLayout ? styles.shieldFrameYou : undefined}
+                variant="small"
+                coachName={displayName}
+                coachImageUri={displayImageUri}
+                flagCode={displayAreaLocation}
+                showName={false}
+                showScore={false}
+                showCrest={false}
+                showFlag
+                showPillarScores
+                ratingUserId={ratingUserId}
+              />
+            )}
           </View>
         </View>
         {showScoreCard && youPageLayout ? (
@@ -312,8 +332,15 @@ export function ProfileHeroScoreBlock({
                 >
                   {displayName}
                 </Text>
-                <Text allowFontScaling={false} style={[styles.youPremium, { fontFamily: theme.mediumFont }]}>
-                  {t('common.premium')}
+                <Text
+                  allowFontScaling={false}
+                  style={[
+                    styles.youPremium,
+                    { fontFamily: theme.mediumFont },
+                    premiumCoachShield && styles.youPremiumCoach,
+                  ]}
+                >
+                  {premiumCoachShield ? t('common.premiumCoach') : t('common.premium')}
                 </Text>
               </View>
               {showShare ? (
@@ -497,6 +524,10 @@ const styles = StyleSheet.create({
     color: '#00BBFF',
     marginTop: 1,
   },
+  youPremiumCoach: {
+    color: '#EDBE4B',
+  },
+
   youScoreRow: {
     flexDirection: 'row',
     alignItems: 'center',

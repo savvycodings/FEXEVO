@@ -15,12 +15,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { LinearGradient } from 'expo-linear-gradient'
+import Svg, { Polygon } from 'react-native-svg'
 import { ThemeContext } from '../context'
 import { vercel as defaultTheme } from '../theme'
 import type { MyCoachTabStackParamList } from '../navigation/types'
 import { MyCoachScoreRing } from './myCoach/ScoreRing'
 import { LocalSvgAsset } from '../components/LocalSvgAsset'
-import { ProLibraryGradientFrame } from '../components/ProLibraryGradientFrame'
+import { UI } from '../components/ui'
 import { EntranceView, usePageFocusKey } from '../components/PageEntrance'
 import { useTranslation } from 'react-i18next'
 import { profileImageSource } from '../lib/defaultProfilePicture'
@@ -34,11 +36,19 @@ const BG = '#030A17'
 const MUTED = '#86A7D2'
 const WRONG = '#FF005D'
 const GOOD = '#00FFC3'
-const NEWVIDEO_SVG = require('../../assets/chat/newvideo.svg')
+const NEWVIDEO_SVG = require('../../assets/mystudents/newvid.svg')
+const MESSAGE_SVG = require('../../assets/mystudents/msg.svg')
+const MESSAGE_PLAIN_SVG = require('../../assets/mystudents/student-message.svg')
+const UPLOAD_ICON_SVG = require('../../assets/mystudents/upload.svg')
 const PLAY_BUTTON_SVG = require('../../assets/mystudents/playbutton.svg')
 const GOOD_COMMENT_ICON = require('../../assets/videoanalysis/good.svg')
 const BAD_COMMENT_ICON = require('../../assets/videoanalysis/bad.svg')
-const MIXED_COMMENT_ICON = require('../../assets/videoanalysis/badandgood.svg')
+const MIXED_COMMENT_ICON = require('../../assets/videoanalysis/comments.svg')
+
+const ACTUAL_SCORE = '#2AB4FF'
+const LAST_SCORE = '#3D58FF'
+const TILE_BG = '#001435'
+const TILE_BORDER = '#062C7B'
 
 type Nav = NativeStackNavigationProp<MyCoachTabStackParamList, 'StudentProfile'>
 type R = RouteProp<MyCoachTabStackParamList, 'StudentProfile'>
@@ -53,6 +63,7 @@ type ScheduleDay = {
 type UploadItem = {
   id: string
   reviewId: string | null
+  techniqueAnalysisId: string | null
   videoPath: string
   title: string
   subtitle?: string | 'coach'
@@ -77,6 +88,7 @@ function mapUploadRow(row: {
   id: string
   kind: string
   reviewId: string | null
+  techniqueAnalysisId?: string | null
   videoPath: string
   title: string
   subtitle: string | null
@@ -101,6 +113,7 @@ function mapUploadRow(row: {
   return {
     id: row.id,
     reviewId: row.reviewId,
+    techniqueAnalysisId: row.techniqueAnalysisId ?? null,
     videoPath: row.videoPath,
     title: displayTrainShotTitle({ strokeLabel: row.title, strokeName: row.title }),
     subtitle: row.subtitle === 'coach' ? 'coach' : row.subtitle ?? undefined,
@@ -109,6 +122,31 @@ function mapUploadRow(row: {
     comments,
     commentTone,
     status,
+  }
+}
+
+/** Temporary: show the coach-sent video as if the student uploaded it, so the scored tile can be designed. */
+const PREVIEW_STUDENT_UPLOAD_TILES = true
+
+function previewStudentUploadTile(
+  row: StudentUploadRow,
+  variant: 'current-higher' | 'last-higher'
+): UploadItem {
+  const currentHigher = variant === 'current-higher'
+  return {
+    id: `preview-${variant}-${row.id}`,
+    reviewId: null,
+    techniqueAnalysisId: row.techniqueAnalysisId ?? null,
+    videoPath: row.videoPath,
+    title: displayTrainShotTitle({
+      strokeLabel: currentHigher ? row.title : 'Overhead Volley',
+      strokeName: currentHigher ? row.title : 'Overhead Volley',
+    }),
+    score: currentHigher ? 92 : 36,
+    lastScore: currentHigher ? 78 : 70,
+    comments: currentHigher ? 16 : 2,
+    commentTone: currentHigher ? 'both' : 'good',
+    status: currentHigher ? 'both' : 'good',
   }
 }
 
@@ -171,15 +209,22 @@ function buildWeeklyScheduleFromUploads(rows: StudentUploadRow[]): ScheduleDay[]
   })
 }
 
-const NEWVIDEO_ROW_H = 16
-const NEWVIDEO_ROW_W = Math.round((72 / 13) * NEWVIDEO_ROW_H)
+const NEWVIDEO_ROW_H = 13
+const NEWVIDEO_ROW_W = 72
+const MESSAGE_ICON = 14
 
-const UPLOAD_ROW_H = 96
+const UPLOAD_ROW_H = 112
 const PROFILE_AVATAR_SIZE = 72
+const UPLOAD_BTN_W = 203
+const UPLOAD_BTN_H = 40
+
+function clampScore(n: number) {
+  return Math.max(0, Math.min(100, n))
+}
 
 function UploadCommentIcon({ tone }: { tone: NonNullable<UploadItem['commentTone']> }) {
   if (tone === 'both') {
-    return <LocalSvgAsset assetModule={MIXED_COMMENT_ICON} width={14} height={8} />
+    return <LocalSvgAsset assetModule={MIXED_COMMENT_ICON} width={12} height={8} />
   }
   if (tone === 'bad') {
     return <LocalSvgAsset assetModule={BAD_COMMENT_ICON} width={8} height={8} />
@@ -187,11 +232,43 @@ function UploadCommentIcon({ tone }: { tone: NonNullable<UploadItem['commentTone
   return <LocalSvgAsset assetModule={GOOD_COMMENT_ICON} width={8} height={8} />
 }
 
-function UploadScoreBar({ score }: { score: number; lastScore?: number }) {
-  const pct = Math.max(0, Math.min(100, score))
+function ScoreTriangle({ pct, color }: { pct: number; color: string }) {
   return (
-    <View style={styles.uploadScoreTrack}>
-      <View style={[styles.uploadScoreFill, { width: `${pct}%` }]} />
+    <View pointerEvents="none" style={[styles.uploadScoreTriangle, { left: `${pct}%` }]}>
+      <Svg width={8} height={6}>
+        <Polygon points="0,0 8,0 4,6" fill={color} />
+      </Svg>
+    </View>
+  )
+}
+
+function UploadScoreBar({
+  score,
+  lastScore,
+  label,
+  labelFont,
+}: {
+  score: number
+  lastScore?: number
+  label: string
+  labelFont: string
+}) {
+  const actual = clampScore(score)
+  const last = typeof lastScore === 'number' ? clampScore(lastScore) : null
+  const lastIsHigher = last != null && last > actual
+  return (
+    <View style={styles.uploadScoreWrap}>
+      <View style={styles.uploadScoreMarkers}>
+        {lastIsHigher ? <ScoreTriangle pct={last} color={LAST_SCORE} /> : null}
+        <ScoreTriangle pct={actual} color={ACTUAL_SCORE} />
+      </View>
+      <View style={styles.uploadScoreTrack}>
+        {lastIsHigher ? <View style={[styles.uploadScoreFillLast, { width: `${last}%` }]} /> : null}
+        <View style={[styles.uploadScoreFillActual, { width: `${actual}%` }]} />
+      </View>
+      <Text allowFontScaling={false} style={[styles.uploadScoreLabel, { fontFamily: labelFont }]}>
+        {label}
+      </Text>
     </View>
   )
 }
@@ -209,8 +286,9 @@ function UploadCard({
   t: (key: string, opts?: Record<string, unknown>) => string
   onPress?: () => void
 }) {
-  const thumbW = Math.max(76, Math.round(cardWidth * 0.25))
+  const thumbW = Math.max(92, Math.round(cardWidth * 0.32))
   const hasScore = typeof item.score === 'number'
+  const coachSent = item.status === 'coach'
 
   return (
     <Pressable
@@ -232,12 +310,12 @@ function UploadCard({
           <LocalSvgAsset assetModule={PLAY_BUTTON_SVG} width={24} height={28} />
         </View>
       </View>
-      <View style={[styles.uploadWhitePanel, { minHeight: UPLOAD_ROW_H }]}>
+      <View style={[styles.uploadPanel, { minHeight: UPLOAD_ROW_H }, coachSent && styles.uploadPanelCoach]}>
         <View style={styles.uploadTopRow}>
           <View style={styles.uploadTitleCol}>
             <Text
               allowFontScaling={false}
-              numberOfLines={1}
+              numberOfLines={2}
               style={[styles.uploadTitle, { fontFamily: fonts.semiBoldFont }]}
             >
               {item.title}
@@ -264,26 +342,36 @@ function UploadCard({
             </View>
           ) : null}
         </View>
-        <View style={styles.uploadScoreSection}>
-          <View style={styles.uploadScoreBarRow}>
-            {hasScore ? (
-              <UploadScoreBar score={item.score!} lastScore={item.lastScore} />
-            ) : (
-              <View style={[styles.uploadScoreTrack, { justifyContent: 'center' }]}>
-                <Text allowFontScaling={false} style={[styles.uploadScorePending, { fontFamily: fonts.semiBoldFont }]}>
-                  —
-                </Text>
-              </View>
-            )}
-            <Text allowFontScaling={false} style={[styles.uploadScoreNum, { fontFamily: fonts.semiBoldFont }]}>
-              {hasScore ? String(Math.round(item.score!)) : '—'}
-            </Text>
+        {coachSent ? null : (
+          <View style={styles.uploadScoreSection}>
+            <View style={styles.uploadScoreBarRow}>
+              {hasScore ? (
+                <UploadScoreBar
+                  score={item.score!}
+                  lastScore={item.lastScore}
+                  label={t('playlist.score')}
+                  labelFont={fonts.regularFont}
+                />
+              ) : (
+                <View style={styles.uploadScoreWrap}>
+                  <View style={[styles.uploadScoreTrack, { justifyContent: 'center' }]}>
+                    <Text allowFontScaling={false} style={[styles.uploadScorePending, { fontFamily: fonts.semiBoldFont }]}>
+                      —
+                    </Text>
+                  </View>
+                  <Text allowFontScaling={false} style={[styles.uploadScoreLabel, { fontFamily: fonts.regularFont }]}>
+                    {t('playlist.score')}
+                  </Text>
+                </View>
+              )}
+              <Text allowFontScaling={false} style={[styles.uploadScoreNum, { fontFamily: fonts.semiBoldFont }]}>
+                {hasScore ? String(Math.round(item.score!)) : '—'}
+              </Text>
+            </View>
           </View>
-          <Text allowFontScaling={false} style={[styles.uploadScoreLabel, { fontFamily: fonts.regularFont }]}>
-            {t('playlist.score')}
-          </Text>
-        </View>
+        )}
       </View>
+      <View pointerEvents="none" style={styles.uploadCardInset} />
     </Pressable>
   )
 }
@@ -306,6 +394,7 @@ export function StudentProfileScreen() {
     peerImageUri,
     pendingCoachReviewId: initialPendingCoachReviewId,
     showNewVideoBadge: _showNewVideoBadge,
+    hasUnreadMessage,
   } = route.params
 
   const [pendingCoachReviewId, setPendingCoachReviewId] = useState<string | null>(
@@ -316,7 +405,18 @@ export function StudentProfileScreen() {
   const [uploadRows, setUploadRows] = useState<StudentUploadRow[]>([])
   const [uploadsLoading, setUploadsLoading] = useState(true)
 
-  const uploads = useMemo(() => uploadRows.map(mapUploadRow), [uploadRows])
+  const uploads = useMemo(() => {
+    const mapped = uploadRows.map(mapUploadRow)
+    if (!PREVIEW_STUDENT_UPLOAD_TILES) return mapped
+    const coachVideos = uploadRows.filter((row) => row.kind === 'coach_sent')
+    if (coachVideos.length === 0) return mapped
+    const source = coachVideos[0]
+    return [
+      previewStudentUploadTile(source, 'current-higher'),
+      previewStudentUploadTile(source, 'last-higher'),
+      ...mapped.filter((item) => item.status !== 'coach'),
+    ]
+  }, [uploadRows])
   const weeklySchedule = useMemo(() => buildWeeklyScheduleFromUploads(uploadRows), [uploadRows])
 
   const loadUploads = useCallback(async () => {
@@ -342,7 +442,7 @@ export function StudentProfileScreen() {
     }, [peerUserId, loadUploads])
   )
 
-  const showNewVideoRow = !!pendingCoachReviewId
+  const showUnreadMessage = hasUnreadMessage === true
 
   const focusKey = usePageFocusKey()
 
@@ -383,15 +483,83 @@ export function StudentProfileScreen() {
 
   const onOpenUpload = useCallback(
     (item: UploadItem) => {
+      if (item.status !== 'coach') {
+        const analyzedFallback = uploadRows.find(
+          (row) => row.kind === 'student_upload' && !!row.techniqueAnalysisId
+        )
+        const fallback = !item.techniqueAnalysisId ? analyzedFallback : undefined
+        navigation.navigate('CoachStudentUpload', {
+          peerUserId,
+          peerName,
+          peerLocation,
+          actualScore,
+          lastScore,
+          peerImageUri,
+          pendingCoachReviewId,
+          showNewVideoBadge: !!pendingCoachReviewId,
+          hasUnreadMessage: showUnreadMessage,
+          shotTitle: fallback
+            ? displayTrainShotTitle({
+                strokeLabel: fallback.title,
+                strokeName: fallback.title,
+              })
+            : item.title,
+          videoPath: fallback ? fallback.videoPath : item.videoPath,
+          analysisId: item.techniqueAnalysisId ?? fallback?.techniqueAnalysisId ?? null,
+        })
+        return
+      }
       if (!item.reviewId) return
       const stack = getMainStackNavigation(navigation)
       if (stack) {
         stack.navigate('CoachReviewEditor', { reviewId: item.reviewId })
-        return
       }
     },
-    [navigation]
+    [
+      navigation,
+      uploadRows,
+      peerUserId,
+      peerName,
+      peerLocation,
+      actualScore,
+      lastScore,
+      peerImageUri,
+      pendingCoachReviewId,
+      showUnreadMessage,
+    ]
   )
+
+  const onOpenChat = useCallback(() => {
+    navigation.navigate('CoachStudentChat', {
+      peerUserId,
+      peerName,
+      peerLocation,
+      actualScore,
+      lastScore,
+      peerImageUri,
+      pendingCoachReviewId,
+      showNewVideoBadge: !!pendingCoachReviewId,
+      hasUnreadMessage: showUnreadMessage,
+    })
+  }, [
+    navigation,
+    peerUserId,
+    peerName,
+    peerLocation,
+    actualScore,
+    lastScore,
+    peerImageUri,
+    pendingCoachReviewId,
+    showUnreadMessage,
+  ])
+
+  const onOpenNewVideo = useCallback(() => {
+    if (!pendingCoachReviewId) return
+    const stack = getMainStackNavigation(navigation)
+    if (stack) {
+      stack.navigate('CoachReviewEditor', { reviewId: pendingCoachReviewId })
+    }
+  }, [navigation, pendingCoachReviewId])
 
   return (
     <View style={styles.screen}>
@@ -413,21 +581,24 @@ export function StudentProfileScreen() {
               {t('coachChat.backToStudents')}
             </Text>
           </TouchableOpacity>
-          <ProLibraryGradientFrame
-            style={styles.uploadBtnOuter}
-            innerStyle={styles.uploadBtnInner}
-            borderRadius={16}
-            innerBorderRadius={14}
-            strokeWidth={1.5}
-            gradientVariant="default"
-            innerShadow={false}
+          <TouchableOpacity
+            activeOpacity={0.88}
+            onPress={() => void onUploadVideo()}
+            accessibilityRole="button"
+            accessibilityLabel={t('studentProfile.uploadNewVideo')}
           >
-            <TouchableOpacity style={styles.uploadBtnTouch} activeOpacity={0.88} onPress={() => void onUploadVideo()}>
+            <LinearGradient
+              colors={[...UI.btnPrimaryGradient]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={styles.uploadBtn}
+            >
+              <LocalSvgAsset assetModule={UPLOAD_ICON_SVG} width={16} height={16} />
               <Text allowFontScaling={false} style={[styles.uploadBtnTxt, { fontFamily: fonts.mediumFont }]}>
                 {t('studentProfile.uploadNewVideo')}
               </Text>
-            </TouchableOpacity>
-          </ProLibraryGradientFrame>
+            </LinearGradient>
+          </TouchableOpacity>
         </EntranceView>
 
         <EntranceView index={1} replayKey={focusKey} style={[styles.legendBar, { paddingHorizontal: horizontalPad }]}>
@@ -459,13 +630,31 @@ export function StudentProfileScreen() {
             <Text allowFontScaling={false} numberOfLines={1} style={[styles.studentLocation, { fontFamily: fonts.regularFont }]}>
               {peerLocation}
             </Text>
-            {showNewVideoRow ? (
-              <View style={styles.studentMetaRow}>
-                <View style={styles.newVideoAssetWrap}>
-                  <LocalSvgAsset assetModule={NEWVIDEO_SVG} width={NEWVIDEO_ROW_W} height={NEWVIDEO_ROW_H} />
-                </View>
-              </View>
-            ) : null}
+            <View style={styles.studentMetaRow}>
+              <TouchableOpacity
+                onPress={onOpenChat}
+                activeOpacity={0.85}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={t('myCoach.swipeMessage')}
+              >
+                <LocalSvgAsset
+                  assetModule={showUnreadMessage ? MESSAGE_SVG : MESSAGE_PLAIN_SVG}
+                  width={MESSAGE_ICON}
+                  height={MESSAGE_ICON}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onOpenNewVideo}
+                activeOpacity={0.85}
+                disabled={!pendingCoachReviewId}
+                accessibilityRole={pendingCoachReviewId ? 'button' : undefined}
+                accessibilityLabel={t('myCoach.newVideo')}
+                style={styles.newVideoAssetWrap}
+              >
+                <LocalSvgAsset assetModule={NEWVIDEO_SVG} width={NEWVIDEO_ROW_W} height={NEWVIDEO_ROW_H} />
+              </TouchableOpacity>
+            </View>
           </View>
           <MyCoachScoreRing
             actualScore={actualScore}
@@ -536,7 +725,9 @@ export function StudentProfileScreen() {
                 cardWidth={cardWidth}
                 fonts={fonts}
                 t={t}
-                onPress={item.reviewId ? () => onOpenUpload(item) : undefined}
+                onPress={
+                  item.status !== 'coach' || item.reviewId ? () => onOpenUpload(item) : undefined
+                }
               />
             ))
           )}
@@ -573,20 +764,20 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     includeFontPadding: false,
   },
-  uploadBtnOuter: {
+  uploadBtn: {
+    width: UPLOAD_BTN_W,
+    height: UPLOAD_BTN_H,
+    borderRadius: 20,
+    paddingLeft: 20,
+    paddingRight: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
     flexShrink: 0,
   },
-  uploadBtnInner: {
-    backgroundColor: '#041641',
-    paddingVertical: 0,
-    paddingHorizontal: 0,
-  },
-  uploadBtnTouch: {
-    paddingVertical: 13,
-    paddingHorizontal: 18,
-  },
   uploadBtnTxt: {
-    color: '#00B8FF',
+    color: UI.btnPrimaryText,
     fontSize: 14,
     lineHeight: 17,
   },
@@ -625,7 +816,7 @@ const styles = StyleSheet.create({
   },
   studentCard: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 12,
     marginBottom: 22,
   },
@@ -642,8 +833,8 @@ const styles = StyleSheet.create({
   },
   studentName: {
     color: '#FFFFFF',
-    fontSize: 18,
-    lineHeight: 20,
+    fontSize: 22,
+    lineHeight: 26,
   },
   studentLocation: {
     color: MUTED,
@@ -693,7 +884,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   scheduleDayBubbleOn: {
-    backgroundColor: '#00B8FF',
+    backgroundColor: ACTUAL_SCORE,
   },
   scheduleDayLabel: {
     color: 'rgba(148,163,184,0.9)',
@@ -728,15 +919,23 @@ const styles = StyleSheet.create({
   },
   uploadCard: {
     flexDirection: 'row',
-    borderRadius: 14,
+    borderRadius: 20,
     overflow: 'hidden',
-    marginBottom: 10,
-    backgroundColor: '#000000',
+    marginBottom: 12,
+    backgroundColor: TILE_BG,
+    borderWidth: 2,
+    borderColor: TILE_BORDER,
     alignItems: 'stretch',
+  },
+  uploadCardInset: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 18,
+    boxShadow: '0px 0px 20px 0px #0048FF80 inset',
   },
   uploadThumbCol: {
     position: 'relative',
     backgroundColor: '#000000',
+    overflow: 'hidden',
   },
   uploadThumb: {
     ...StyleSheet.absoluteFillObject,
@@ -749,14 +948,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.18)',
   },
-  uploadWhitePanel: {
+  uploadPanel: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: '#FFFFFF',
-    paddingTop: 13,
-    paddingBottom: 8,
-    paddingHorizontal: 10,
+    backgroundColor: 'transparent',
+    paddingTop: 14,
+    paddingBottom: 10,
+    paddingHorizontal: 12,
     justifyContent: 'space-between',
+  },
+  uploadPanelCoach: {
+    justifyContent: 'center',
   },
   uploadTopRow: {
     flexDirection: 'row',
@@ -769,13 +971,13 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   uploadTitle: {
-    color: '#0F172A',
-    fontSize: 14,
-    lineHeight: 18,
+    color: '#FFFFFF',
+    fontSize: 18,
+    lineHeight: 22,
   },
   uploadSubtitle: {
-    color: '#64748B',
-    fontSize: 11,
+    color: MUTED,
+    fontSize: 12,
     marginTop: 2,
   },
   uploadCoachRow: {
@@ -796,50 +998,76 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   uploadComments: {
-    color: '#64748B',
-    fontSize: 10,
-    lineHeight: 12,
+    color: '#FFFFFF',
+    fontSize: 11,
+    lineHeight: 13,
   },
   uploadScoreSection: {
-    marginTop: 10,
+    marginTop: 12,
+    paddingRight: 4,
+    paddingBottom: 2,
   },
   uploadScoreBarRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 14,
+  },
+  uploadScoreWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  uploadScoreMarkers: {
+    height: 8,
+    position: 'relative',
+    marginBottom: 2,
+  },
+  uploadScoreTriangle: {
+    position: 'absolute',
+    top: 0,
+    marginLeft: -4,
+    width: 8,
+    height: 6,
   },
   uploadScoreTrack: {
-    flex: 1,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#E2E8F0',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#2A3348',
     overflow: 'hidden',
     position: 'relative',
   },
-  uploadScoreFill: {
+  uploadScoreFillLast: {
     position: 'absolute',
     left: 0,
     top: 0,
     bottom: 0,
-    backgroundColor: '#38BDF8',
+    backgroundColor: LAST_SCORE,
+    borderRadius: 4,
+  },
+  uploadScoreFillActual: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: ACTUAL_SCORE,
     borderRadius: 4,
   },
   uploadScoreLabel: {
-    marginTop: -3,
-    color: '#64748B',
-    fontSize: 10,
-    lineHeight: 12,
+    marginTop: 2,
+    color: MUTED,
+    fontSize: 11,
+    lineHeight: 13,
     alignSelf: 'flex-start',
   },
   uploadScoreNum: {
-    color: '#0F172A',
-    fontSize: 22,
-    lineHeight: 24,
-    minWidth: 28,
+    color: '#FFFFFF',
+    fontSize: 26,
+    lineHeight: 28,
+    minWidth: 36,
     textAlign: 'right',
+    marginRight: 4,
   },
   uploadScorePending: {
-    color: '#94a3b8',
+    color: MUTED,
     fontSize: 13,
     textAlign: 'center',
   },

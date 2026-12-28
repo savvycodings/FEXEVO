@@ -15,6 +15,8 @@ export type MyCoachStudent = {
   notiRow: StudentNotiRow
   /** When set, coach has a pending `coach_video_review` for this student. */
   pendingCoachReviewId?: string | null
+  /** Student sent a chat message the coach has not opened yet. */
+  hasUnreadMessage?: boolean
   /** Target user’s `user_profile.coachStudentRole` (for “Make coach” visibility). */
   coachStudentRole?: 'none' | 'coach' | 'student'
   /** Coach pinned this student to the top of the roster (local persistence). */

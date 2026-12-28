@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Platform,
   ActivityIndicator,
+  Alert,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
@@ -15,6 +16,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { ThemeContext } from '../context'
 import { Header } from '../components'
 import { LocalSvgAsset } from '../components/LocalSvgAsset'
+import { StudentConfirmModal } from '../components/StudentConfirmModal'
 import type { MainStackParamList } from '../navigation/types'
 import { authClient } from '../lib/auth-client'
 import { navigateToActivityAnalysis } from '../lib/openActivityAnalysis'
@@ -59,6 +61,15 @@ const FRIEND_TITLE_PATTERNS: Record<string, RegExp> = {
   friend_request_accepted: /^(.*) accepted your friend request$/,
   club_invite: /^(.*) invited you to join$/,
   club_join_approved: /^(.*) approved your request$/,
+  coach_invite: /^(.*) wants to be your coach$/,
+  coach_invite_accepted: /^(.*) accepted your coach invitation$/,
+}
+
+type CoachInvitePreview = {
+  id: string
+  status: string
+  coachName: string
+  currentCoachName: string | null
 }
 
 function friendActorName(n: ApiNotification): string | null {
@@ -76,6 +87,8 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
   const { invalidate: invalidateSessionData } = useSessionData()
   const [notifications, setNotifications] = useState<ApiNotification[]>([])
   const [notiLoading, setNotiLoading] = useState(true)
+  const [coachInvite, setCoachInvite] = useState<CoachInvitePreview | null>(null)
+  const [acceptingInvite, setAcceptingInvite] = useState(false)
 
   const loadNotifications = useCallback(async () => {
     setNotiLoading(true)
@@ -153,7 +166,9 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
                   ? TICK_ICON
                   : n.kind === 'correction_images_ready'
                     ? TICK_ICON
-                    : n.kind === 'friend_request_accepted' || n.kind === 'club_join_approved'
+                    : n.kind === 'friend_request_accepted' ||
+                        n.kind === 'club_join_approved' ||
+                        n.kind === 'coach_invite_accepted'
                       ? TICK_ICON
                     : n.kind.includes('message')
                       ? MSG_ICON
@@ -196,26 +211,43 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
                         onClose()
                         return
                       }
+                      if (n.kind === 'coach_invite' && n.refType === 'coach_student_invite' && n.refId) {
+                        const res = await authClient
+                          .$fetch(`/profile/coach-student-invites/${encodeURIComponent(n.refId)}`, {
+                            method: 'GET',
+                            headers: { Accept: 'application/json' },
+                          })
+                          .catch(() => null)
+                        const body = ((res as { data?: unknown } | null)?.data ?? res) as {
+                          invite?: CoachInvitePreview
+                          error?: string
+                        } | null
+                        const invite = body?.invite
+                        if (!invite || invite.status !== 'pending') {
+                          Alert.alert(t('myCoach.inviteTitle'), t('myCoach.inviteGone'))
+                          return
+                        }
+                        setCoachInvite(invite)
+                        return
+                      }
+                      if (n.kind === 'coach_invite_accepted') {
+                        navigation.navigate('Main', {
+                          screen: 'MyCoach',
+                          params: { screen: 'MyCoachMain' },
+                        })
+                        return
+                      }
                       if (n.kind === 'friend_request' && n.refType === 'friendship' && n.refId) {
                         // The detail screen falls back to the Requests list if it's no longer pending.
                         navigation.navigate('FriendRequestDetail', { requestId: n.refId })
                         return
                       }
                       if (n.kind === 'friend_request_accepted' && n.refType === 'user' && n.refId) {
-                        navigation.navigate('Main', {
-                          screen: 'Progress',
-                          params: {
-                            screen: 'LeaderboardPlayer',
-                            params: {
-                              userId: n.refId,
-                              name: friendActorName(n) ?? '',
-                              image: null,
-                              areaLocation: null,
-                              totalXp: 0,
-                              rank: 0,
-                              overallScore: null,
-                            },
-                          },
+                        navigation.navigate('PlayerProfile', {
+                          userId: n.refId,
+                          name: friendActorName(n) ?? '',
+                          imageUri: null,
+                          areaLocation: null,
                         })
                         return
                       }
@@ -266,6 +298,8 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
                           if (actor == null) return n.title
                           if (n.kind === 'club_invite') return t('clubMembership.notifInvite', { club: actor })
                           if (n.kind === 'club_join_approved') return t('clubMembership.notifApproved', { club: actor })
+                          if (n.kind === 'coach_invite') return t('myCoach.inviteNotif', { name: actor })
+                          if (n.kind === 'coach_invite_accepted') return t('myCoach.inviteAcceptedNotif', { name: actor })
                           return n.kind === 'friend_request'
                             ? t('friends.notifRequest', { name: actor })
                             : t('friends.notifAccepted', { name: actor })
@@ -289,6 +323,49 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
           })
         )}
       </ScrollView>
+      <StudentConfirmModal
+        visible={coachInvite != null}
+        title={t('myCoach.inviteTitle')}
+        body={
+          coachInvite?.currentCoachName
+            ? t('myCoach.inviteSwitchBody', {
+                current: coachInvite.currentCoachName,
+                coach: coachInvite.coachName,
+              })
+            : t('myCoach.inviteBody', { name: coachInvite?.coachName ?? '' })
+        }
+        cancelLabel={t('myCoach.confirmCancel')}
+        confirmLabel={t('myCoach.confirmOk')}
+        confirming={acceptingInvite}
+        onCancel={() => {
+          if (!acceptingInvite) setCoachInvite(null)
+        }}
+        onConfirm={() => {
+          void (async () => {
+            if (!coachInvite || acceptingInvite) return
+            setAcceptingInvite(true)
+            try {
+              const res = await authClient
+                .$fetch(`/profile/coach-student-invites/${encodeURIComponent(coachInvite.id)}/accept`, {
+                  method: 'POST',
+                })
+                .catch((err) => ({ error: err?.message || 'Request failed' }))
+              const body = ((res as { data?: unknown })?.data ?? res) as {
+                ok?: boolean
+                error?: string
+              }
+              if (!body?.ok) {
+                Alert.alert(t('myCoach.couldNotAcceptInvite'), body?.error || t('myCoach.couldNotAcceptInvite'))
+                return
+              }
+              invalidateSessionData()
+              setCoachInvite(null)
+            } finally {
+              setAcceptingInvite(false)
+            }
+          })()
+        }}
+      />
     </View>
   )
 }

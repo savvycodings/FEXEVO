@@ -56,6 +56,7 @@ import {
   followTarget,
   unfollowTarget,
   type FollowState,
+  subscribeFollowChanges,
 } from "../lib/followsApi";
 import {
   saveCoachSpecialties,
@@ -246,6 +247,28 @@ export function CoachDetailView({
       cancelled = true;
     };
   }, [coachId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const refreshFollowCounts = () => {
+        void fetchFollowState("coach", coachId).then((state) => {
+          if (state) setFollowState(state);
+        });
+        if (embeddedInYouTab) {
+          void fetchMyFollows().then((mine) => {
+            setFollowingCount(mine.coaches.length + mine.countries.length);
+          });
+        }
+      };
+      refreshFollowCounts();
+      const timer = setInterval(refreshFollowCounts, 4000);
+      const unsubscribe = subscribeFollowChanges(refreshFollowCounts);
+      return () => {
+        clearInterval(timer);
+        unsubscribe();
+      };
+    }, [coachId, embeddedInYouTab])
+  );
 
   useFocusEffect(
     useCallback(() => {

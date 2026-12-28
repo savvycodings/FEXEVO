@@ -66,6 +66,20 @@ export async function fetchFollowState(type: FollowTargetType, id: string): Prom
   return toState(unwrap<FollowState>(res))
 }
 
+const followChangeListeners = new Set<() => void>()
+
+/** Fires after a follow or unfollow succeeds, so profile counts can refresh immediately. */
+export function subscribeFollowChanges(listener: () => void): () => void {
+  followChangeListeners.add(listener)
+  return () => {
+    followChangeListeners.delete(listener)
+  }
+}
+
+function notifyFollowChanges() {
+  followChangeListeners.forEach((listener) => listener())
+}
+
 async function write(method: 'PUT' | 'DELETE', type: FollowTargetType, id: string): Promise<FollowState> {
   let res: unknown = null
   let catchErr: unknown = null
@@ -79,7 +93,10 @@ async function write(method: 'PUT' | 'DELETE', type: FollowTargetType, id: strin
     res = null
   }
   const state = toState(unwrap<FollowState>(res))
-  if (state) return state
+  if (state) {
+    notifyFollowChanges()
+    return state
+  }
   const fromBody =
     errorMessage((res as { error?: unknown } | null)?.error) ||
     errorMessage((res as { data?: { error?: unknown } } | null)?.data?.error) ||
