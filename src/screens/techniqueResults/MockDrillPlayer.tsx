@@ -10,6 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useTranslation } from 'react-i18next'
 import { AVPlaybackStatus, ResizeMode, Video } from 'expo-av'
 import { FullscreenSafeArea } from '../../components/FullscreenSafeArea'
 
@@ -38,6 +39,7 @@ type Props = {
  * Shared by drill overview + walkthrough.
  */
 export function MockDrillPlayer({ fontFamily, uri, style, testID }: Props) {
+  const { t } = useTranslation()
   const hasUri = !!(uri && uri.trim())
   const videoRef = useRef<Video>(null)
   const [playing, setPlaying] = useState(false)
@@ -154,13 +156,13 @@ export function MockDrillPlayer({ fontFamily, uri, style, testID }: Props) {
       return (
         <View
           style={[styles.playerStage, full ? styles.playerStageFull : null, styles.comingSoonStage]}
-          accessibilityLabel="Video coming soon"
+          accessibilityLabel={t('drillFlow.videoComingSoon')}
         >
           <Text allowFontScaling={false} style={[styles.comingSoonTitle, { fontFamily }]}>
-            Video coming soon
+            {t('drillFlow.videoComingSoon')}
           </Text>
           <Text allowFontScaling={false} style={[styles.comingSoonBody, { fontFamily }]}>
-            This progression clip is not available yet.
+            {t('drillFlow.videoComingSoonBody')}
           </Text>
         </View>
       )

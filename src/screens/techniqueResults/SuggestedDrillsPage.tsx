@@ -18,6 +18,7 @@ import { DrillWalkthroughPage } from './DrillWalkthroughPage'
 import { DrillCompletedPage } from './DrillCompletedPage'
 import {
   getNextSuggestedDrillId,
+  localizedDrillMediaPack,
   mediaPacksForShot,
   type DrillMediaPack,
 } from './drillMedia'
@@ -88,7 +89,7 @@ export function SuggestedDrillsPage({
   strokePreset = null,
   subtitle = null,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const font = theme.regularFont
   const fontSemi = theme.semiBoldFont ?? theme.regularFont
@@ -149,9 +150,19 @@ export function SuggestedDrillsPage({
   const activePack = activeDrill ? packsById[activeDrill.id] ?? activeDrill.pack : null
 
   if (completedOpen && activeDrill) {
+    const doneSteps = localizedDrillMediaPack(activePack, activeDrill.id, i18n.language).steps
+    const improvements = [
+      ...new Set(
+        doneSteps
+          .flatMap((s) => (doneSteps.length === 1 ? s.focus : s.focus.slice(0, 1)))
+          .filter(Boolean),
+      ),
+    ]
     return (
       <DrillCompletedPage
         drillName={activeDrill.title}
+        stepCount={doneSteps.length}
+        improvements={improvements}
         onDoAgain={restartWalkthroughFromStepOne}
         onDone={backToSuggestedDrills}
         onNextDrill={() => {

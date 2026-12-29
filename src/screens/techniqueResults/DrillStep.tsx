@@ -46,7 +46,7 @@ export function DrillStep({ drill, index, videoUri, proVideoUri, keyPoints, onBa
   const pack = findDrillMediaPack(drill.slug)
   const stepMedia = pack?.steps[index] ?? null
   // Prefer this step's Railway clip, then the drill's overview clip, then the player's shot.
-  const clipUri = stepMedia?.videoUri || drill.videoUrl || videoUri
+  const clipUri = stepMedia ? stepMedia.videoUri : drill.videoUrl || videoUri
   const step = drill.steps[index]
   // The step's own key points when the drill has them, else the shot's mistakes.
   const ownPoints = stepKeyPoints(step)

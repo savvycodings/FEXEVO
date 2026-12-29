@@ -36,6 +36,7 @@ import {
   StudentCoachReviewScreen,
   StudentCoachReviewsScreen,
   StudentSentVideoScreen,
+  CoachPlaylistVideoScreen,
   AdminMembersScreen,
   InviteFriendScreen,
   FriendCompareScreen,
@@ -858,6 +859,7 @@ function AuthenticatedStack() {
       <Stack.Screen name="CoachReviewEditor" component={CoachReviewEditorScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="StudentCoachReview" component={StudentCoachReviewScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="StudentSentVideo" component={StudentSentVideoScreen} layout={screenEntranceLayout} />
+      <Stack.Screen name="CoachPlaylistVideo" component={CoachPlaylistVideoScreen} layout={screenEntranceLayout} />
       <Stack.Screen name="AdminMembers" component={AdminMembersScreen} layout={screenEntranceLayout} />
         </Stack.Navigator>
       </SessionDataProvider>

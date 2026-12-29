@@ -7,6 +7,8 @@ export type StudentUploadRow = {
   kind: StudentUploadKind
   reviewId: string | null
   sentVideoId: string | null
+  playlistVideoId?: string | null
+  difficulty?: number | null
   techniqueVideoId: string
   techniqueAnalysisId: string | null
   videoPath: string
@@ -46,6 +48,8 @@ export async function fetchStudentUploadsForCoach(
     kind: row.kind === 'coach_sent' ? 'coach_sent' : 'student_upload',
     reviewId: row.reviewId ?? null,
     sentVideoId: row.sentVideoId ?? null,
+    playlistVideoId: row.playlistVideoId ?? null,
+    difficulty: typeof row.difficulty === 'number' ? row.difficulty : null,
     techniqueVideoId: row.techniqueVideoId,
     techniqueAnalysisId: row.techniqueAnalysisId ?? null,
     videoPath: row.videoPath,

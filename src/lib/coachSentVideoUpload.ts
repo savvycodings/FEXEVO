@@ -25,6 +25,7 @@ export type CoachSentVideoResult = {
 type ResponseBody = {
   ok?: boolean
   sentVideoId?: string
+  studentCount?: number
   error?: string
 }
 
@@ -55,17 +56,43 @@ function buildParameters(fields: CoachSentVideoFields): Record<string, string> {
   return out
 }
 
-export async function uploadCoachSentVideo(opts: {
+type UploadOpts = {
   uri: string
   fileName: string
   mimeType: string
   apiBase: string
-  fields: CoachSentVideoFields
   onProgress?: (percent: number) => void
-}): Promise<CoachSentVideoResult> {
-  const { uri, fileName, mimeType, apiBase, fields, onProgress } = opts
-  const uploadUrl = `${apiBase.replace(/\/+$/, '')}/coach/sent-video`
-  const parameters = buildParameters(fields)
+}
+
+export async function uploadCoachSentVideo(
+  opts: UploadOpts & { fields: CoachSentVideoFields }
+): Promise<CoachSentVideoResult> {
+  const body = await uploadVideo(opts, '/coach/sent-video', buildParameters(opts.fields))
+  return { sentVideoId: body.sentVideoId! }
+}
+
+export async function uploadCoachPlaylistVideo(
+  opts: UploadOpts & {
+    fields: { category: string; strokePreset: string; shotLabel: string; difficulty: number }
+  }
+): Promise<{ id: string; studentCount: number }> {
+  const { category, strokePreset, shotLabel, difficulty } = opts.fields
+  const body = await uploadVideo(opts, '/coach/playlist', {
+    category,
+    strokePreset,
+    shotLabel,
+    difficulty: String(Math.round(difficulty)),
+  })
+  return { id: body.sentVideoId!, studentCount: body.studentCount ?? 0 }
+}
+
+async function uploadVideo(
+  opts: UploadOpts,
+  route: string,
+  parameters: Record<string, string>
+): Promise<ResponseBody> {
+  const { uri, fileName, mimeType, apiBase, onProgress } = opts
+  const uploadUrl = `${apiBase.replace(/\/+$/, '')}${route}`
 
   onProgress?.(2)
 
@@ -97,7 +124,7 @@ export async function uploadCoachSentVideo(opts: {
     if (!body.sentVideoId) {
       throw new Error(body.error || 'Upload failed. Please try again.')
     }
-    return { sentVideoId: body.sentVideoId }
+    return body
   }
 
   const uploadUri = await resolveStableVideoUriForUpload(uri)
@@ -129,5 +156,5 @@ export async function uploadCoachSentVideo(opts: {
     throw new Error(body.error || `Upload failed (${result.status})`)
   }
   onProgress?.(100)
-  return { sentVideoId: body.sentVideoId }
+  return body
 }

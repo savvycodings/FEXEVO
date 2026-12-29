@@ -374,6 +374,10 @@ export type TechniqueAnalysisVideoPanelProps = {
   naturalSizeHint?: { w: number; h: number } | null
   /** Playback speed. Defaults to 1. */
   playbackRate?: number
+  /** Racket and ball detection boxes. Defaults to on. */
+  showDetections?: boolean
+  /** Reports whether the clip is currently playing, for custom controls. */
+  onPlayingChange?: (playing: boolean) => void
 }
 
 export type TechniqueAnalysisVideoPanelHandle = {
@@ -424,6 +428,8 @@ export const TechniqueAnalysisVideoPanel = forwardRef<
   seekTo = null,
   naturalSizeHint = null,
   playbackRate = 1,
+  showDetections = true,
+  onPlayingChange,
 }, ref) {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
@@ -969,6 +975,11 @@ export const TechniqueAnalysisVideoPanel = forwardRef<
     void videoRef.current?.setRateAsync(playbackRate, true).catch(() => undefined)
   }, [playbackRate, videoKey])
 
+  const loaded = playback?.isLoaded === true
+  useEffect(() => {
+    if (loaded) onPlayingChange?.(isPlaying)
+  }, [loaded, isPlaying, onPlayingChange])
+
   const togglePlay = useCallback(async () => {
     const player = videoRef.current
     if (!player) return
@@ -1397,7 +1408,7 @@ export const TechniqueAnalysisVideoPanel = forwardRef<
           </>
         ) : null}
         {poseOverlaySvg}
-        {detectionRects}
+        {showDetections ? detectionRects : null}
       </Svg>
       </Animated.View>
       {interactiveScrub ? <View style={styles.scrubCatch} {...scrubPan.panHandlers} /> : null}

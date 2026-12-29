@@ -1,5 +1,7 @@
 import { DOMAIN } from '../../../constants'
+import i18n from '../../i18n'
 import type { Drill, DrillFocus, DrillKeyPointIcon } from '../../lib/drillsApi'
+import { DRILL_PROGRESSIONS, type ProgressionKey } from './drillProgressions'
 
 export type DrillVideoAngle = {
   id: string
@@ -47,414 +49,249 @@ function drillsMediaUrl(shot: string, file: string): string {
   return `${base}/drills/media/${shot}/${file}`
 }
 
-const PRACTICE = '3 sets x 8 repetitions'
-const MINUTES = '~ 2 min'
+type DrillLang = 'en' | 'es'
 
-type ProgressionKey = 'primary' | 'secondary' | 'tertiary' | 'final'
-
-const PROGRESSION_META: Array<{
-  key: ProgressionKey
-  title: string
-  file: string
-}> = [
-  { key: 'primary', title: 'Primary progression', file: '01-primary.mp4' },
-  { key: 'secondary', title: 'Secondary progression', file: '02-secondary.mp4' },
-  { key: 'tertiary', title: 'Tertiary progression', file: '03-tertiary.mp4' },
-  { key: 'final', title: 'Final progression', file: '04-final.mp4' },
-]
-
-type ProgressionCopy = {
-  summary: string
+const COPY: Record<DrillLang, {
+  titles: Record<ProgressionKey, string>
+  practice: string
+  minutes: string
   task: string
-  focus: string[]
+  focusOn: string
+  focusN: (n: number) => string
+  practiceLabel: string
+  standard: string
+  front: string
+}> = {
+  en: {
+    titles: {
+      primary: 'Primary progression',
+      secondary: 'Secondary progression',
+      tertiary: 'Tertiary progression',
+      final: 'Final progression',
+    },
+    practice: '3 sets x 8 repetitions',
+    minutes: '~ 2 min',
+    task: 'Your task',
+    focusOn: 'Focus on',
+    focusN: (n) => `Focus ${n}`,
+    practiceLabel: 'Practice',
+    standard: 'Standard angle',
+    front: 'Front angle',
+  },
+  es: {
+    titles: {
+      primary: 'Primera progresión',
+      secondary: 'Segunda progresión',
+      tertiary: 'Tercera progresión',
+      final: 'Progresión final',
+    },
+    practice: '3 series x 8 repeticiones',
+    minutes: '~ 2 min',
+    task: 'Tu tarea',
+    focusOn: 'Enfócate en',
+    focusN: (n) => `Enfoque ${n}`,
+    practiceLabel: 'Práctica',
+    standard: 'Ángulo estándar',
+    front: 'Ángulo frontal',
+  },
 }
 
-/** Always four progressions. Missing uploads keep the slot with `videoUri: null`. */
+function drillLang(language?: string | null): DrillLang {
+  return (language ?? i18n.language ?? 'en').toLowerCase().startsWith('es') ? 'es' : 'en'
+}
+
+const PROGRESSION_META: Array<{ key: ProgressionKey; file: string }> = [
+  { key: 'primary', file: '01-primary.mp4' },
+  { key: 'secondary', file: '02-secondary.mp4' },
+  { key: 'tertiary', file: '03-tertiary.mp4' },
+  { key: 'final', file: '04-final.mp4' },
+]
+
+type LegacyCopy = { summary: string; task: string; focus: string[] }
+
+/**
+ * Builds only the progressions a shot has. A listed progression without a video
+ * keeps its description and shows the coming-soon tile.
+ */
 function progressionSteps(
   folder: string,
   available: ProgressionKey[],
-  copy: Partial<Record<ProgressionKey, ProgressionCopy>> = {},
+  legacy: Partial<Record<ProgressionKey, LegacyCopy>> = {},
+  lang: DrillLang = 'en',
 ): DrillStepMedia[] {
   const have = new Set(available)
-  return PROGRESSION_META.map(({ key, title, file }) => {
-    const c = copy[key]
+  const described = DRILL_PROGRESSIONS[folder]
+  const copy = COPY[lang]
+  return PROGRESSION_META.filter(({ key }) => (described ? !!described[key] : have.has(key))).map(({ key, file }) => {
+    const title = copy.titles[key]
     const ready = have.has(key)
+    const text = described?.[key]?.[lang]
+    const old = legacy[key]
     return {
       title,
-      summary: c?.summary ?? (ready ? `${title} for this shot.` : 'Video coming soon for this progression.'),
-      task: c?.task ?? (ready ? `Complete the ${title.toLowerCase()}.` : 'This progression video is not available yet.'),
-      focus: c?.focus ?? (ready ? ['Follow the demo closely.', 'Match the contact and finish.'] : ['Video coming soon.']),
-      practice: PRACTICE,
-      minutes: MINUTES,
+      summary: text?.summary ?? old?.summary ?? (ready ? `${title} for this shot.` : 'Video coming soon for this progression.'),
+      task: text?.summary ?? old?.task ?? (ready ? `Complete the ${title.toLowerCase()}.` : 'This progression video is not available yet.'),
+      focus: text?.focus ?? old?.focus ?? (ready ? ['Follow the demo closely.', 'Match the contact and finish.'] : ['Video coming soon.']),
+      practice: copy.practice,
+      minutes: copy.minutes,
       videoUri: ready ? drillsMediaUrl(folder, file) : null,
     }
   })
 }
 
-const BANDEJA_COPY: Partial<Record<ProgressionKey, ProgressionCopy>> = {
-  primary: {
-    summary:
-      'Move backward while preparing the bandeja motion, loading weight onto the right leg and taking the ball at the would-be impact point.',
-    task: 'Perform the full movement without a racket, focusing on footwork and contact point.',
-    focus: ['Move back early and stay balanced.', 'Catch the ball in front and above your shoulder.'],
-  },
-  secondary: {
-    summary:
-      'Retreat sideways while preparing the bandeja, loading the right leg and transferring weight forward — no ball yet.',
-    task: 'Shadow the bandeja with racket: side retreat, load, and hip turn — no ball yet.',
-    focus: ['Retreat sideways with racket ready.', 'Impact shape at head height with hip rotation.'],
-  },
-  tertiary: {
-    summary: 'Wait at mid-court and contact the ball out in front.',
-    task: 'Hit live bandejas from mid-court, contacting the ball out in front.',
-    focus: ['Wait mid-court — do not force a late backpedal.', 'Contact the ball in front of the body.'],
-  },
-  final: {
-    summary: 'Full pattern from net-ready into a finished bandeja.',
-    task: 'From net ready: side retreat, racket up, finish the bandeja.',
-    focus: ['From net ready: side retreat, racket up, 90° elbow.', 'Continental grip and weight through to the front foot.'],
-  },
-}
-
-const FLAT_SMASH_COPY: Partial<Record<ProgressionKey, ProgressionCopy>> = {
-  primary: {
-    summary: 'Find a high impact point with the ball above and in front of you.',
-    task: 'Find a high contact point with the ball above and in front of you.',
-    focus: ['Feel the ball above and in front.', 'Keep the swing compact and controlled.'],
-  },
-  secondary: {
-    summary: 'Start near the back glass and work toward the net with a sideways body and flat finish.',
-    task: 'Start near the back glass and work toward the net with a sideways body and flat finish.',
-    focus: ['Body sideways, impact in front.', 'Finish flat as you move closer to the net.'],
-  },
-  tertiary: {
-    summary: 'Slow the swing path: load the back leg, mark contact, finish across the body.',
-    task: 'Slow the swing path: load the back leg, mark contact, finish across the body.',
-    focus: ['Hide the racket behind the head before swinging.', 'Start right-side, finish out the left.'],
-  },
-  final: {
-    summary: 'Lock in the flat-smash finish — follow through and recovery.',
-    task: 'Lock in the flat-smash finish — follow through and recovery.',
-    focus: ['Complete a flat finish.', 'Recover ready for the next ball.'],
-  },
-}
-
-const TOPSIN_COPY: Partial<Record<ProgressionKey, ProgressionCopy>> = {
-  primary: {
-    summary: 'Hide the racket behind the head, then lift and wrap over the ball for topspin.',
-    task: 'Hide the racket behind the head, then lift and wrap over the ball for topspin.',
-    focus: ['No arm pronation — lift and wrap over the ball.', 'Finish so the ball climbs the glass with forward spin.'],
-  },
-  secondary: {
-    summary: 'Second topspin-smash progression — build the lift and wrap with more pace.',
-    task: 'Repeat the topspin smash pattern from the second progression.',
-    focus: ['Keep the lift path over the ball.', 'Add pace without flattening the finish.'],
-  },
-  final: {
-    summary: 'Full topspin smash finish — lift, wrap, and recover.',
-    task: 'Hit the finished topspin smash and hold the recovery.',
-    focus: ['Complete the wrap finish.', 'Recover ready for the next ball.'],
-  },
-}
-
-const FOREHAND_VOLLEY_COPY: Partial<Record<ProgressionKey, ProgressionCopy>> = {
-  primary: {
-    summary: 'Initial forehand-volley progression (demo without racket).',
-    task: 'Shadow the forehand volley pattern without a racket.',
-    focus: ['Compact preparation.', 'Meet the ball out in front.'],
-  },
-  secondary: {
-    summary: 'Second forehand-volley progression.',
-    task: 'Repeat the forehand volley from the second progression.',
-    focus: ['Keep the racket out in front.', 'Short, firm punch through contact.'],
-  },
-  tertiary: {
-    summary: 'Third forehand-volley progression.',
-    task: 'Hit live forehand volleys from the third progression.',
-    focus: ['Stay compact at the net.', 'Recover ready for the next ball.'],
-  },
-}
-
-const BACKHAND_VOLLEY_COPY: Partial<Record<ProgressionKey, ProgressionCopy>> = {
-  primary: {
-    summary: 'Hands-together drill rotating the hip without moving the legs.',
-    task: 'Keep hands together and rotate the hip without stepping.',
-    focus: ['Hands stay together through the turn.', 'Transfer weight through the hip into the leg.'],
-  },
-  secondary: {
-    summary: 'Second backhand-volley (slice) progression.',
-    task: 'Repeat the backhand volley from the second progression.',
-    focus: ['Keep the slice face stable.', 'Meet the ball out in front.'],
-  },
-  final: {
-    summary: 'Finished backhand volley (slice).',
-    task: 'Hit the full backhand slice volley and recover.',
-    focus: ['Complete the slice finish.', 'Recover ready for the next ball.'],
-  },
-}
-
-const DRILLS: Record<string, DrillMediaPack> = {
-  'bandeja-practice': {
-    id: 'bandeja-practice',
-    name: 'Bandeja practice',
-    shotLabel: 'Bandeja',
-    subtitle: '',
-    focusParts: ['foot', 'racket', 'torso'],
-    steps: progressionSteps('bandeja', ['primary', 'secondary', 'tertiary', 'final'], BANDEJA_COPY),
-  },
-  'forehand-drive-practice': {
-    id: 'forehand-drive-practice',
-    name: 'Forehand drive practice',
-    shotLabel: 'Forehand drive',
-    subtitle: '',
-    focusParts: ['racket', 'torso', 'foot'],
-    steps: progressionSteps('drive-derecha', ['final'], {
-      final: {
-        summary: 'Finished forehand drive from the left side of the court.',
-        task: 'Hit the full forehand drive and hold the finish.',
-        focus: ['Left side of the court.', 'Complete the drive finish.'],
-      },
-    }),
-  },
-  'backhand-drive-practice': {
-    id: 'backhand-drive-practice',
-    name: 'Backhand drive practice',
-    shotLabel: 'Backhand drive',
-    subtitle: '',
-    focusParts: ['racket', 'torso', 'foot'],
-    steps: progressionSteps('drive-reves', ['primary', 'secondary', 'final'], {
-      primary: {
-        summary: 'First backhand drive progression.',
-        task: 'Shadow or hit the first backhand drive pattern.',
-        focus: ['Compact preparation.', 'Meet the ball out in front.'],
-      },
-      secondary: {
-        summary: 'Second backhand drive progression.',
-        task: 'Repeat the backhand drive from the second progression.',
-        focus: ['Stay balanced through contact.', 'Finish across the body.'],
-      },
-      final: {
-        summary: 'Finished backhand drive from the left side of the court.',
-        task: 'Hit the full backhand drive and hold the finish.',
-        focus: ['Left side of the court.', 'Complete the drive finish.'],
-      },
-    }),
-  },
-  'flat-smash-practice': {
-    id: 'flat-smash-practice',
-    name: 'Flat smash practice',
-    shotLabel: 'Flat smash',
-    subtitle: '',
-    focusParts: ['elbow', 'racket', 'torso'],
-    steps: progressionSteps('remate-plano', ['primary', 'secondary', 'tertiary', 'final'], FLAT_SMASH_COPY),
-  },
-  'topspin-smash-practice': {
-    id: 'topspin-smash-practice',
-    name: 'Topspin smash practice',
-    shotLabel: 'Topspin smash',
-    subtitle: '',
-    focusParts: ['elbow', 'racket'],
-    steps: progressionSteps('remate-liftado', ['primary', 'secondary', 'final'], TOPSIN_COPY),
-  },
-  'forehand-volley-practice': {
-    id: 'forehand-volley-practice',
-    name: 'Forehand volley practice',
-    shotLabel: 'Forehand volley',
-    subtitle: '',
-    focusParts: ['racket', 'elbow'],
-    steps: progressionSteps('volea-derecha', ['primary', 'secondary', 'tertiary'], FOREHAND_VOLLEY_COPY),
-  },
-  'backhand-volley-practice': {
-    id: 'backhand-volley-practice',
-    name: 'Backhand volley practice',
-    shotLabel: 'Backhand volley',
-    subtitle: '',
-    focusParts: ['racket', 'torso'],
-    steps: progressionSteps('volea-reves', ['primary', 'secondary', 'final'], BACKHAND_VOLLEY_COPY),
-  },
-  'half-volley-practice': {
-    id: 'half-volley-practice',
-    name: 'Half volley practice',
-    shotLabel: 'Half volley',
-    subtitle: '',
-    focusParts: ['foot', 'racket'],
-    steps: progressionSteps('bote-pronto', ['primary', 'secondary', 'final'], {
-      primary: {
-        summary: 'First early-bounce / half-volley progression.',
-        task: 'Play the ball early off the bounce and recover.',
-        focus: ['Take the ball early.', 'Stay balanced through contact.'],
-      },
-      secondary: {
-        summary: 'Second early-bounce / half-volley progression.',
-        task: 'Repeat the early-bounce pattern from the second progression.',
-        focus: ['Same early contact.', 'Keep the finish compact.'],
-      },
-      final: {
-        summary: 'Finished half volley / early bounce.',
-        task: 'Hit the full half volley and recover ready.',
-        focus: ['Take the ball early.', 'Complete the finish and recover.'],
-      },
-    }),
-  },
-  'serve-practice': {
-    id: 'serve-practice',
-    name: 'Serve practice',
-    shotLabel: 'Serve',
-    subtitle: '',
-    focusParts: ['racket', 'torso'],
-    steps: (() => {
-      const steps = progressionSteps('saques', ['primary', 'secondary', 'final'], {
+function buildDrills(lang: DrillLang): Record<string, DrillMediaPack> {
+  const steps = (folder: string, available: ProgressionKey[], legacy?: Partial<Record<ProgressionKey, LegacyCopy>>) =>
+    progressionSteps(folder, available, legacy, lang)
+  const drills: Record<string, DrillMediaPack> = {
+    'bandeja-practice': {
+      id: 'bandeja-practice',
+      name: 'Bandeja practice',
+      shotLabel: 'Bandeja',
+      subtitle: '',
+      focusParts: ['foot', 'racket', 'torso'],
+      steps: steps('bandeja', ['primary', 'secondary', 'tertiary', 'final']),
+    },
+    'forehand-drive-practice': {
+      id: 'forehand-drive-practice',
+      name: 'Forehand drive practice',
+      shotLabel: 'Forehand drive',
+      subtitle: '',
+      focusParts: ['racket', 'torso', 'foot'],
+      steps: steps('drive-derecha', ['final']),
+    },
+    'backhand-drive-practice': {
+      id: 'backhand-drive-practice',
+      name: 'Backhand drive practice',
+      shotLabel: 'Backhand drive',
+      subtitle: '',
+      focusParts: ['racket', 'torso', 'foot'],
+      steps: steps('drive-reves', ['primary', 'secondary', 'final']),
+    },
+    'flat-smash-practice': {
+      id: 'flat-smash-practice',
+      name: 'Flat smash practice',
+      shotLabel: 'Flat smash',
+      subtitle: '',
+      focusParts: ['elbow', 'racket', 'torso'],
+      steps: steps('remate-plano', ['primary', 'secondary', 'tertiary', 'final']),
+    },
+    'topspin-smash-practice': {
+      id: 'topspin-smash-practice',
+      name: 'Topspin smash practice',
+      shotLabel: 'Topspin smash',
+      subtitle: '',
+      focusParts: ['elbow', 'racket'],
+      steps: steps('remate-liftado', ['primary', 'secondary', 'final']),
+    },
+    'forehand-volley-practice': {
+      id: 'forehand-volley-practice',
+      name: 'Forehand volley practice',
+      shotLabel: 'Forehand volley',
+      subtitle: '',
+      focusParts: ['racket', 'elbow'],
+      steps: steps('volea-derecha', ['primary', 'secondary', 'tertiary']),
+    },
+    'backhand-volley-practice': {
+      id: 'backhand-volley-practice',
+      name: 'Backhand volley practice',
+      shotLabel: 'Backhand volley',
+      subtitle: '',
+      focusParts: ['racket', 'torso'],
+      steps: steps('volea-reves', ['primary', 'secondary', 'final']),
+    },
+    'half-volley-practice': {
+      id: 'half-volley-practice',
+      name: 'Half volley practice',
+      shotLabel: 'Half volley',
+      subtitle: '',
+      focusParts: ['foot', 'racket'],
+      steps: steps('bote-pronto', ['primary', 'secondary', 'final']),
+    },
+    'serve-practice': {
+      id: 'serve-practice',
+      name: 'Serve practice',
+      shotLabel: 'Serve',
+      subtitle: '',
+      focusParts: ['racket', 'torso'],
+      steps: steps('saques', ['primary', 'secondary', 'final']),
+    },
+    'forehand-lob-practice': {
+      id: 'forehand-lob-practice',
+      name: 'Forehand lob practice',
+      shotLabel: 'Forehand lob',
+      subtitle: '',
+      focusParts: ['racket', 'torso'],
+      steps: steps('globo-derecha', ['primary', 'final']),
+    },
+    'backhand-lob-practice': {
+      id: 'backhand-lob-practice',
+      name: 'Backhand lob practice',
+      shotLabel: 'Backhand lob',
+      subtitle: '',
+      focusParts: ['racket', 'torso'],
+      steps: steps('globo-reves', ['primary', 'final']),
+    },
+    'forehand-lob-off-wall-practice': {
+      id: 'forehand-lob-off-wall-practice',
+      name: 'Forehand lob off the wall practice',
+      shotLabel: 'Forehand lob off the wall',
+      subtitle: '',
+      focusParts: ['racket', 'foot'],
+      steps: steps('globo-pared-derecha', ['primary']),
+    },
+    'backhand-lob-off-wall-practice': {
+      id: 'backhand-lob-off-wall-practice',
+      name: 'Backhand lob off the wall practice',
+      shotLabel: 'Backhand lob off the wall',
+      subtitle: '',
+      focusParts: ['racket', 'foot'],
+      steps: steps('globo-pared-reves', ['primary']),
+    },
+    'chiquita-off-wall-practice': {
+      id: 'chiquita-off-wall-practice',
+      name: 'Chiquita off the wall practice',
+      shotLabel: 'Chiquita off the wall',
+      subtitle: '',
+      focusParts: ['racket'],
+      steps: steps('chiquita-pared', ['primary'], {
         primary: {
-          summary: 'First serve progression — pick a camera angle below.',
-          task: 'Work the first serve progression from the chosen angle.',
-          focus: ['Watch the toss and trophy pose.', 'Match the contact and finish.'],
+          summary: 'First chiquita played off the wall.',
+          task: 'Play a short chiquita using the wall.',
+          focus: ['Soft hands.', 'Use the wall.'],
         },
-        secondary: {
-          summary: 'Second serve progression.',
-          task: 'Repeat the serve from the second progression.',
-          focus: ['Keep the toss consistent.', 'Finish through the ball.'],
-        },
-        final: {
-          summary: 'Finished serve from the left side of the court.',
-          task: 'Serve from the left side and hold the finish.',
-          focus: ['Left side of the court.', 'Complete the serve finish.'],
-        },
-      })
-      const primaryUri = drillsMediaUrl('saques', '01-primary.mp4')
-      const frontUri = drillsMediaUrl('saques', '01-primary-front.mp4')
-      return steps.map((step, index) =>
-        index === 0
-          ? {
-              ...step,
-              videoUri: primaryUri,
-              videoAngles: [
-                { id: 'standard', label: 'Standard angle', uri: primaryUri },
-                { id: 'front', label: 'Front angle', uri: frontUri },
-              ],
-            }
-          : step,
-      )
-    })(),
-  },
-  'forehand-lob-practice': {
-    id: 'forehand-lob-practice',
-    name: 'Forehand lob practice',
-    shotLabel: 'Forehand lob',
-    subtitle: '',
-    focusParts: ['racket', 'torso'],
-    steps: progressionSteps('globo-derecha', ['primary', 'final'], {
-      primary: {
-        summary: 'First forehand lob, left side of the court.',
-        task: 'Lift a forehand lob from the left side.',
-        focus: ['Left side of the court.', 'Send the ball up and deep.'],
-      },
-      final: {
-        summary: 'Finished forehand lob from the left side.',
-        task: 'Complete the forehand lob finish from the left side.',
-        focus: ['Full lob shape.', 'Hold the finish.'],
-      },
-    }),
-  },
-  'backhand-lob-practice': {
-    id: 'backhand-lob-practice',
-    name: 'Backhand lob practice',
-    shotLabel: 'Backhand lob',
-    subtitle: '',
-    focusParts: ['racket', 'torso'],
-    steps: progressionSteps('globo-reves', ['primary', 'final'], {
-      primary: {
-        summary: 'First backhand lob with no wall, left side of the court.',
-        task: 'Lift a backhand lob from the left side without using the wall.',
-        focus: ['Left side of the court.', 'No wall — lift the ball on the backhand.'],
-      },
-      final: {
-        summary: 'Finished backhand lob from the left side of the court.',
-        task: 'Complete the backhand lob finish from the left side.',
-        focus: ['Full lob shape.', 'Hold the finish.'],
-      },
-    }),
-  },
-  'forehand-lob-off-wall-practice': {
-    id: 'forehand-lob-off-wall-practice',
-    name: 'Forehand lob off the wall practice',
-    shotLabel: 'Forehand lob off the wall',
-    subtitle: '',
-    focusParts: ['racket', 'foot'],
-    steps: progressionSteps('globo-pared-derecha', ['primary'], {
-      primary: {
-        summary: 'First forehand lob off the wall, left side of the court.',
-        task: 'Lift a forehand lob off the wall from the left side.',
-        focus: ['Use the wall.', 'Send the ball up and deep.'],
-      },
-    }),
-  },
-  'backhand-lob-off-wall-practice': {
-    id: 'backhand-lob-off-wall-practice',
-    name: 'Backhand lob off the wall practice',
-    shotLabel: 'Backhand lob off the wall',
-    subtitle: '',
-    focusParts: ['racket', 'foot'],
-    steps: progressionSteps('globo-pared-reves', ['primary'], {
-      primary: {
-        summary: 'First backhand lob off the wall, right side of the court.',
-        task: 'Lift a backhand lob off the wall from the right side.',
-        focus: ['Use the wall.', 'Right side of the court.'],
-      },
-    }),
-  },
-  'chiquita-off-wall-practice': {
-    id: 'chiquita-off-wall-practice',
-    name: 'Chiquita off the wall practice',
-    shotLabel: 'Chiquita off the wall',
-    subtitle: '',
-    focusParts: ['racket'],
-    steps: progressionSteps('chiquita-pared', ['primary'], {
-      primary: {
-        summary: 'First chiquita played off the wall.',
-        task: 'Play a short chiquita using the wall.',
-        focus: ['Soft hands.', 'Use the wall.'],
-      },
-    }),
-  },
-  'backhand-double-wall-practice': {
-    id: 'backhand-double-wall-practice',
-    name: 'Backhand double-wall practice',
-    shotLabel: 'Backhand double-wall turn',
-    subtitle: '',
-    focusParts: ['foot', 'torso'],
-    steps: progressionSteps('doble-pared-reves', ['primary', 'final'], {
-      primary: {
-        summary: 'First backhand double-wall turn.',
-        task: 'Turn the ball through the double wall on the backhand side.',
-        focus: ['Read both walls.', 'Stay balanced through the turn.'],
-      },
-      final: {
-        summary: 'Finished backhand double-wall turn.',
-        task: 'Complete the backhand double-wall turn.',
-        focus: ['Full turn pattern.', 'Recover ready.'],
-      },
-    }),
-  },
-  'side-to-back-wall-practice': {
-    id: 'side-to-back-wall-practice',
-    name: 'Forehand off the wall practice',
-    shotLabel: 'Forehand off the wall (side and back)',
-    subtitle: '',
-    focusParts: ['foot', 'racket'],
-    steps: progressionSteps('lateral-fondo-derecha', ['primary', 'final'], {
-      primary: {
-        summary: 'Side wall into the back wall on the right.',
-        task: 'Play the ball from the side wall into the back wall on the right.',
-        focus: ['Right side of the court.', 'Side into back wall.'],
-      },
-      final: {
-        summary: 'Finished forehand after the side-and-back wall exit.',
-        task: 'Hit the full forehand off the wall and recover.',
-        focus: ['Read the wall exit.', 'Complete the forehand finish.'],
-      },
-    }),
-  },
+      }),
+    },
+    'backhand-double-wall-practice': {
+      id: 'backhand-double-wall-practice',
+      name: 'Backhand double-wall practice',
+      shotLabel: 'Backhand double-wall turn',
+      subtitle: '',
+      focusParts: ['foot', 'torso'],
+      steps: steps('doble-pared-reves', ['primary', 'final']),
+    },
+    'side-to-back-wall-practice': {
+      id: 'side-to-back-wall-practice',
+      name: 'Forehand off the wall practice',
+      shotLabel: 'Forehand off the wall (side and back)',
+      subtitle: '',
+      focusParts: ['foot', 'racket'],
+      steps: steps('lateral-fondo-derecha', ['primary', 'final']),
+    },
+  }
+  const serve = drills['serve-practice']!.steps[0]!
+  const primaryUri = drillsMediaUrl('saques', '01-primary.mp4')
+  serve.videoAngles = [
+    { id: 'standard', label: COPY[lang].standard, uri: primaryUri },
+    { id: 'front', label: COPY[lang].front, uri: drillsMediaUrl('saques', '01-primary-front.mp4') },
+  ]
+  return drills
 }
+
+const DRILLS_BY_LANG: Record<DrillLang, Record<string, DrillMediaPack>> = {
+  en: buildDrills('en'),
+  es: buildDrills('es'),
+}
+const DRILLS = DRILLS_BY_LANG.en
 
 /** Ordered list of all real media-pack ids (no placeholders). */
 export const SUGGESTED_DRILL_IDS = Object.keys(DRILLS) as readonly string[]
@@ -471,17 +308,27 @@ function emptyMediaPack(drillId: string | null | undefined): DrillMediaPack {
 }
 
 /** Exact pack for a drill slug, or null. */
-export function findDrillMediaPack(drillId: string | null | undefined): DrillMediaPack | null {
+export function findDrillMediaPack(drillId: string | null | undefined, language?: string | null): DrillMediaPack | null {
   if (!drillId) return null
-  return DRILLS[drillId] ?? null
+  return DRILLS_BY_LANG[drillLang(language)][drillId] ?? null
 }
 
 /**
  * Resolve a media pack for overview / walkthrough.
  * Known Railway packs only — unknown ids get an empty placeholder.
  */
-export function getDrillMediaPack(drillId: string | null | undefined): DrillMediaPack {
-  return findDrillMediaPack(drillId) ?? emptyMediaPack(drillId)
+export function getDrillMediaPack(drillId: string | null | undefined, language?: string | null): DrillMediaPack {
+  return findDrillMediaPack(drillId, language) ?? emptyMediaPack(drillId)
+}
+
+/** Re-resolves a known pack in the given language; other packs pass through. */
+export function localizedDrillMediaPack(
+  pack: DrillMediaPack | null | undefined,
+  drillId: string | null | undefined,
+  language?: string | null,
+): DrillMediaPack {
+  if (!pack) return getDrillMediaPack(drillId, language)
+  return findDrillMediaPack(pack.id, language) ?? pack
 }
 
 function shotMatchText(shotLabel: string | null | undefined, strokePreset?: string | null): string {
@@ -491,7 +338,7 @@ function shotMatchText(shotLabel: string | null | undefined, strokePreset?: stri
 function pushUnique(out: DrillMediaPack[], pack: DrillMediaPack | undefined) {
   if (!pack) return
   if (out.some((p) => p.id === pack.id)) return
-  out.push(pack)
+  out.push(DRILLS_BY_LANG[drillLang()][pack.id] ?? pack)
 }
 
 /**
@@ -648,7 +495,8 @@ export function getNextSuggestedDrillId(
 }
 
 /** Turn a Railway media pack into the Drill shape used by DrillsView / DrillDetail / DrillStep. */
-export function mediaPackToDrill(pack: DrillMediaPack): Drill {
+export function mediaPackToDrill(pack: DrillMediaPack, language?: string | null): Drill {
+  const copy = COPY[drillLang(language)]
   const firstVideo = pack.steps.find((s) => s.videoUri)?.videoUri ?? null
   return {
     slug: pack.id,
@@ -661,13 +509,14 @@ export function mediaPackToDrill(pack: DrillMediaPack): Drill {
     focusLabel: pack.shotLabel,
     steps: pack.steps.map((s) => {
       const keyPoints: { title: string; text: string; icon: DrillKeyPointIcon }[] = [
-        { title: 'Your task', text: s.task, icon: 'target' },
+        // The subtitle already carries the description when both are the same.
+        ...(s.task === s.summary ? [] : [{ title: copy.task, text: s.task, icon: 'target' as const }]),
         ...s.focus.map((text, i) => ({
-          title: i === 0 ? 'Focus on' : `Focus ${i + 1}`,
+          title: i === 0 ? copy.focusOn : copy.focusN(i + 1),
           text,
           icon: 'eye' as const,
         })),
-        { title: 'Practice', text: `${s.practice} · ${s.minutes}`, icon: 'split' },
+        { title: copy.practiceLabel, text: `${s.practice} · ${s.minutes}`, icon: 'split' },
       ]
       return { title: s.title, subtitle: s.summary, keyPoints }
     }),
@@ -678,6 +527,9 @@ export function mediaPackToDrill(pack: DrillMediaPack): Drill {
 export function drillsFromMediaPacks(
   shotLabel: string | null | undefined,
   strokePreset?: string | null,
+  language?: string | null,
 ): Drill[] {
-  return mediaPacksForShot(shotLabel, strokePreset).map(mediaPackToDrill)
+  return mediaPacksForShot(shotLabel, strokePreset).map((pack) =>
+    mediaPackToDrill(findDrillMediaPack(pack.id, language) ?? pack, language),
+  )
 }

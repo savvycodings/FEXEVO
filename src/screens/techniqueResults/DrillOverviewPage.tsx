@@ -1,12 +1,13 @@
 import { useContext, useEffect, useState } from 'react'
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useTranslation } from 'react-i18next'
 import { getThumbnailAsync } from 'expo-video-thumbnails'
 import { ThemeContext } from '../../context'
 import { UI } from '../../components/ui'
 import { LocalSvgAsset, prefetchSvgAssets } from '../../components/LocalSvgAsset'
 import { MockDrillPlayer } from './MockDrillPlayer'
-import { getDrillMediaPack, type DrillMediaPack, type DrillStepMedia } from './drillMedia'
+import { localizedDrillMediaPack, type DrillMediaPack, type DrillStepMedia } from './drillMedia'
 
 const RACKET_SVG = require('../../../assets/drillspage/tennisracket.svg')
 const STEPS_SVG = require('../../../assets/drillspage/steps.svg')
@@ -52,6 +53,7 @@ function StepVideoThumb({
   videoUri: string | null
   fontFamily: string
 }) {
+  const { t } = useTranslation()
   const [uri, setUri] = useState<string | null>(null)
   useEffect(() => {
     if (!videoUri) {
@@ -75,7 +77,7 @@ function StepVideoThumb({
     return (
       <View style={[styles.stepThumb, styles.stepThumbSoon]}>
         <Text allowFontScaling={false} style={[styles.stepThumbSoonText, { fontFamily }]}>
-          Coming soon
+          {t('drillFlow.comingSoon')}
         </Text>
       </View>
     )
@@ -103,11 +105,12 @@ export function DrillOverviewPage({
   shotLabel,
   subtitle,
 }: Props) {
+  const { t, i18n } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const font = theme.regularFont
   const fontSemi = theme.semiBoldFont ?? theme.regularFont
   const fontMed = theme.mediumFont ?? theme.regularFont
-  const pack = mediaPack ?? getDrillMediaPack(drillId)
+  const pack = localizedDrillMediaPack(mediaPack, drillId, i18n.language)
   const steps: DrillStepMedia[] = pack.steps
   const heroShot = shotLabel ?? pack.shotLabel
   const heroSubtitle = subtitle ?? pack.subtitle
@@ -159,7 +162,7 @@ export function DrillOverviewPage({
             <View style={styles.statInner}>
               <LocalSvgAsset assetModule={STEPS_SVG} width={26} height={26} />
               <Text allowFontScaling={false} style={[styles.statText, { fontFamily: font }]}>
-                {steps.length} Steps
+                {t('drillFlow.steps', { count: steps.length })}
               </Text>
             </View>
           </View>
@@ -168,10 +171,10 @@ export function DrillOverviewPage({
               <LocalSvgAsset assetModule={DURATION_SVG} width={26} height={26} />
               <View style={styles.statStack}>
                 <Text allowFontScaling={false} style={[styles.statText, { fontFamily: font }]}>
-                  Duration
+                  {t('drillFlow.duration')}
                 </Text>
                 <Text allowFontScaling={false} style={[styles.statAccent, { fontFamily: fontSemi }]}>
-                  8 min
+                  {Math.max(1, steps.length * 2)} min
                 </Text>
               </View>
             </View>
@@ -186,14 +189,14 @@ export function DrillOverviewPage({
                 minimumFontScale={0.8}
                 style={[styles.statPartnerText, { fontFamily: font }]}
               >
-                {'Partner or ball\nmachine'}
+                {t('drillFlow.partner')}
               </Text>
             </View>
           </View>
         </View>
 
         <Text allowFontScaling={false} style={[styles.sectionTitle, { fontFamily: fontSemi }]}>
-          Drill Progression
+          {t('drillFlow.progression')}
         </Text>
 
         <View style={styles.stepList}>
@@ -244,10 +247,10 @@ export function DrillOverviewPage({
           </View>
           <View style={styles.focusCopy}>
             <Text allowFontScaling={false} style={[styles.focusLabel, { fontFamily: fontSemi }]}>
-              Your focus
+              {t('drillFlow.yourFocus')}
             </Text>
             <Text allowFontScaling={false} style={[styles.focusBody, { fontFamily: font }]}>
-              {`Improve your contact position and movement for a more consistent ${heroShot.toLowerCase()}`}
+              {t('drillFlow.focusBody', { shot: heroShot.toLowerCase() })}
             </Text>
           </View>
         </View>
@@ -255,13 +258,13 @@ export function DrillOverviewPage({
         <View style={styles.actions}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Next"
+            accessibilityLabel={t('drillFlow.next')}
             style={styles.nextBtn}
             onPress={onNext}
             testID="drill-overview-next"
           >
             <Text allowFontScaling={false} style={[styles.nextLabel, { fontFamily: fontMed }]}>
-              Next
+              {t('drillFlow.next')}
             </Text>
             <Ionicons name="arrow-forward" size={20} color="#86A7D2" />
           </Pressable>

@@ -22,6 +22,8 @@ type Props = {
   confirming?: boolean
   onCancel: () => void
   onConfirm: () => void
+  /** Less button padding and shrinking labels, for longer button text. */
+  fitLabels?: boolean
 }
 
 const CARD_W = 370
@@ -39,7 +41,9 @@ export function StudentConfirmModal({
   confirming = false,
   onCancel,
   onConfirm,
+  fitLabels = false,
 }: Props) {
+  const fit = fitLabels ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.7 } : {}
   const { theme } = useContext(ThemeContext)
   const { width: winW } = useWindowDimensions()
   const cardW = Math.min(CARD_W, winW - 24)
@@ -67,11 +71,15 @@ export function StudentConfirmModal({
                 activeOpacity={0.88}
                 onPress={onCancel}
                 disabled={confirming}
-                style={[styles.cancelBtn, { width: Math.min(BTN_W, (cardW - 50 - 10) / 2) }]}
+                style={[
+                  styles.cancelBtn,
+                  { width: Math.min(BTN_W, (cardW - 50 - 10) / 2) },
+                  fitLabels && styles.fitPadding,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={cancelLabel}
               >
-                <Text allowFontScaling={false} style={[styles.cancelLabel, { fontFamily: theme.mediumFont }]}>
+                <Text allowFontScaling={false} {...fit} style={[styles.cancelLabel, { fontFamily: theme.mediumFont }]}>
                   {cancelLabel}
                 </Text>
               </TouchableOpacity>
@@ -87,12 +95,16 @@ export function StudentConfirmModal({
                   colors={[...UI.btnPrimaryGradient]}
                   start={{ x: 0.5, y: 0 }}
                   end={{ x: 0.5, y: 1 }}
-                  style={styles.confirmFill}
+                  style={[styles.confirmFill, fitLabels && styles.fitPadding]}
                 >
                   {confirming ? (
                     <ActivityIndicator color={UI.btnPrimaryText} />
                   ) : (
-                    <Text allowFontScaling={false} style={[styles.confirmLabel, { fontFamily: theme.mediumFont }]}>
+                    <Text
+                      allowFontScaling={false}
+                      {...fit}
+                      style={[styles.confirmLabel, { fontFamily: theme.mediumFont }]}
+                    >
                       {confirmLabel}
                     </Text>
                   )}
@@ -170,6 +182,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  fitPadding: { paddingHorizontal: 10 },
   confirmLabel: {
     color: UI.btnPrimaryText,
     fontSize: 18,

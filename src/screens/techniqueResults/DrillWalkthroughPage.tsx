@@ -1,11 +1,12 @@
 import { useContext, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useTranslation } from 'react-i18next'
 import { ThemeContext } from '../../context'
 import { UI } from '../../components/ui'
 import { LocalSvgAsset, prefetchSvgAssets } from '../../components/LocalSvgAsset'
 import { MockDrillPlayer } from './MockDrillPlayer'
-import { getDrillMediaPack, type DrillMediaPack, type DrillStepMedia } from './drillMedia'
+import { localizedDrillMediaPack, type DrillMediaPack, type DrillStepMedia } from './drillMedia'
 
 const TASK_SVG = require('../../../assets/drillspage/yourtasks.svg')
 const FOCUS_SVG = require('../../../assets/drillspage/focusonblue.svg')
@@ -47,11 +48,12 @@ export function DrillWalkthroughPage({
   drillId,
   mediaPack,
 }: Props) {
+  const { t, i18n } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const font = theme.regularFont
   const fontSemi = theme.semiBoldFont ?? theme.regularFont
   const fontMed = theme.mediumFont ?? theme.regularFont
-  const pack = mediaPack ?? getDrillMediaPack(drillId)
+  const pack = localizedDrillMediaPack(mediaPack, drillId, i18n.language)
   const steps: DrillStepMedia[] = pack.steps
   const stepCount = steps.length
   const [stepIndex, setStepIndex] = useState(0)
@@ -121,7 +123,7 @@ export function DrillWalkthroughPage({
           </Pressable>
           <View style={styles.dotsTrack} onLayout={onTrackLayout}>
             {/* Base rail + trail — both start at first-dot center, end at last/current center. */}
-            {trackWidth > 0 ? (
+            {trackWidth > 0 && stepCount > 1 ? (
               <View style={[styles.dotsLine, { left: firstCenter, width: railSpan }]} />
             ) : null}
             {trailWidth > 0 ? (
@@ -169,9 +171,11 @@ export function DrillWalkthroughPage({
             <Text allowFontScaling={false} style={[styles.heroTitle, { fontFamily: fontSemi }]}>
               {step.title}
             </Text>
-            <Text allowFontScaling={false} style={[styles.heroSubtitle, { fontFamily: font }]}>
-              {step.summary}
-            </Text>
+            {step.summary !== step.task ? (
+              <Text allowFontScaling={false} style={[styles.heroSubtitle, { fontFamily: font }]}>
+                {step.summary}
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -218,7 +222,7 @@ export function DrillWalkthroughPage({
             <LocalSvgAsset assetModule={TASK_SVG} width={24} height={24} />
             <View style={styles.cardCopy}>
               <Text allowFontScaling={false} style={[styles.cardTitle, { fontFamily: fontSemi }]}>
-                Your Task
+                {t('drillFlow.yourTask')}
               </Text>
               <Text allowFontScaling={false} style={[styles.cardBody, { fontFamily: font }]}>
                 {step.task}
@@ -232,7 +236,7 @@ export function DrillWalkthroughPage({
                 <LocalSvgAsset assetModule={FOCUS_SVG} width={24} height={24} />
               </View>
               <Text allowFontScaling={false} style={[styles.cardTitle, { fontFamily: fontSemi }]}>
-                Focus On
+                {t('drillFlow.focusOn')}
               </Text>
             </View>
             <View style={styles.focusList}>
@@ -254,7 +258,7 @@ export function DrillWalkthroughPage({
             <View style={styles.cardCopy}>
               <View style={styles.practiceTitleRow}>
                 <Text allowFontScaling={false} style={[styles.cardTitle, { fontFamily: fontSemi }]}>
-                  Practice
+                  {t('drillFlow.practice')}
                 </Text>
                 <View style={styles.timeBadge}>
                   <View pointerEvents="none" style={styles.timeBadgeGlow} />
@@ -275,25 +279,25 @@ export function DrillWalkthroughPage({
           <View style={styles.navRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Previous"
+              accessibilityLabel={t('drillFlow.previous')}
               style={styles.navBtn}
               onPress={goPrev}
               testID="drill-walkthrough-prev"
             >
               <Ionicons name="arrow-back" size={18} color="#86A7D2" />
               <Text allowFontScaling={false} style={[styles.navLabel, { fontFamily: fontMed }]}>
-                Previous
+                {t('drillFlow.previous')}
               </Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Next"
+              accessibilityLabel={t('drillFlow.next')}
               style={styles.navBtn}
               onPress={goNext}
               testID="drill-walkthrough-next"
             >
               <Text allowFontScaling={false} style={[styles.navLabel, { fontFamily: fontMed }]}>
-                Next
+                {t('drillFlow.next')}
               </Text>
               <Ionicons name="arrow-forward" size={18} color="#86A7D2" />
             </Pressable>

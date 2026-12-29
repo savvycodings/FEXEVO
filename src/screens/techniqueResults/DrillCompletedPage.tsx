@@ -36,6 +36,8 @@ const IMPROVEMENTS = [
 
 type Props = {
   drillName?: string
+  stepCount?: number
+  improvements?: string[]
   onDoAgain: () => void
   onDone: () => void
   /** Optional — Next Recommended Drill tap. */
@@ -48,6 +50,8 @@ type Props = {
  */
 export function DrillCompletedPage({
   drillName = 'Bandeja Drill',
+  stepCount = 4,
+  improvements,
   onDoAgain,
   onDone,
   onNextDrill,
@@ -92,14 +96,14 @@ export function DrillCompletedPage({
         <View style={styles.statRow}>
           <StatChip
             icon={<LocalSvgAsset assetModule={STEPS_COMPLETE_SVG} width={24} height={24} />}
-            value="4 / 4"
+            value={`${stepCount} / ${stepCount}`}
             label="Steps Completed"
             font={font}
             fontSemi={fontSemi}
           />
           <StatChip
             icon={<LocalSvgAsset assetModule={CLOCK_SVG} width={22} height={22} />}
-            value="8 min"
+            value={`${Math.max(1, stepCount * 2)} min`}
             label="Total Time"
             font={font}
             fontSemi={fontSemi}
@@ -117,7 +121,7 @@ export function DrillCompletedPage({
           What You Improved
         </Text>
         <View style={styles.improveList}>
-          {IMPROVEMENTS.map((line) => (
+          {(improvements?.length ? improvements : IMPROVEMENTS).map((line) => (
             <View key={line} style={styles.improveRow}>
               <Ionicons name="checkmark-circle" size={32} color={CHECK_GREEN} />
               <Text allowFontScaling={false} style={[styles.improveText, { fontFamily: font }]}>

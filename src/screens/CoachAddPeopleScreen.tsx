@@ -9,7 +9,10 @@ import {
   Image,
   FlatList,
   Alert,
+  Share,
 } from 'react-native'
+import { LinearGradient } from 'expo-linear-gradient'
+import { UI } from '../components/ui'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native'
@@ -26,6 +29,8 @@ import type { MainStackParamList } from '../navigation/types'
 import { profileImageSource } from '../lib/defaultProfilePicture'
 
 type Nav = NativeStackNavigationProp<MainStackParamList>
+
+const SHARE_LINK_ICON = require('../../assets/mystudents/sharelink.png')
 
 type DirectoryUser = {
   id: string
@@ -52,6 +57,7 @@ export function CoachAddPeopleScreen() {
   const navigation = useNavigation<Nav>()
   const [filter, setFilter] = useState('')
   const [profileName, setProfileName] = useState('Player')
+  const [username, setUsername] = useState<string | null>(null)
   const [profileRank, setProfileRank] = useState('No rank yet')
   const [profileImageUri, setProfileImageUri] = useState<string | null>(null)
   const [users, setUsers] = useState<DirectoryUser[]>([])
@@ -105,6 +111,7 @@ export function CoachAddPeopleScreen() {
     void getCachedProfile().then((cached) => {
       if (!mounted || !cached?.user) return
       setProfileName(cached.user?.name || t('coachAdd.player'))
+      setUsername(cached.profile?.username?.trim() || null)
       const levelText =
         cached?.profile?.level ||
         (cached?.profile?.rankingOrg && cached?.profile?.rankingValue
@@ -135,12 +142,25 @@ export function CoachAddPeopleScreen() {
     }
   }
 
+  const onShareLink = useCallback(async () => {
+    const coach = username ? `${profileName} (@${username})` : profileName
+    try {
+      await Share.share({ message: t('coachAdd.shareMessage', { coach }) })
+    } catch {
+      /* dismissed */
+    }
+  }, [profileName, t, username])
+
   const onPickPerson = useCallback(
     (u: DirectoryUser) => {
       if (addingUserId) return
+      if (u.coachStudentRole !== 'coach') {
+        navigation.navigate('PlayerProfile', { userId: u.id, name: u.name, imageUri: avatarUri(u.image) })
+        return
+      }
       setPendingAdd(u)
     },
-    [addingUserId]
+    [addingUserId, navigation]
   )
 
   const onConfirmAdd = useCallback(async () => {
@@ -251,6 +271,31 @@ export function CoachAddPeopleScreen() {
           autoCorrect={false}
           style={[styles.input, { fontFamily: theme.regularFont }]}
         />
+        <TouchableOpacity
+          onPress={() => void onShareLink()}
+          activeOpacity={0.88}
+          style={styles.shareWrap}
+          accessibilityRole="button"
+          accessibilityLabel={t('coachAdd.shareLink')}
+        >
+          <LinearGradient
+            colors={[...UI.btnPrimaryGradient]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={styles.shareBtn}
+          >
+            <Image source={SHARE_LINK_ICON} style={styles.shareIcon} resizeMode="contain" />
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              style={[styles.shareText, { fontFamily: theme.semiBoldFont }]}
+            >
+              {t('coachAdd.shareLink')}
+            </Text>
+          </LinearGradient>
+        </TouchableOpacity>
         {loading ? (
           <View style={styles.centered}>
             <ActivityIndicator size="large" color="#00BBFF" />
@@ -327,6 +372,18 @@ function getStyles(theme: { backgroundColor?: string; textColor?: string }) {
       backgroundColor: 'rgba(10,22,53,0.6)',
       marginBottom: 12,
     },
+    shareWrap: { marginBottom: 12 },
+    shareBtn: {
+      height: 60,
+      borderRadius: UI.btnRadius,
+      paddingHorizontal: 20,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+    },
+    shareIcon: { width: 24, height: 24 },
+    shareText: { flexShrink: 1, color: '#07256D', fontSize: 18 },
     centered: { paddingVertical: 32, alignItems: 'center' },
     errorText: { color: '#F87171', textAlign: 'center', marginBottom: 12 },
     retryBtn: { paddingVertical: 10, paddingHorizontal: 20 },

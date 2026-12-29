@@ -162,7 +162,8 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
             const icon =
               n.kind === 'coach_review_ready' && n.refType === 'coach_video_review'
                 ? TICK_ICON
-                : n.kind === 'coach_video_sent' && n.refType === 'coach_sent_video'
+                : (n.kind === 'coach_video_sent' || n.kind === 'coach_playlist_video') &&
+                    n.refType === 'coach_sent_video'
                   ? TICK_ICON
                   : n.kind === 'correction_images_ready'
                     ? TICK_ICON
@@ -192,23 +193,21 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
                         n.refType === 'coach_video_review' &&
                         n.refId
                       ) {
-                        navigation.navigate('StudentCoachReview', {
+                        navigation.replace('StudentCoachReview', {
                           reviewId: n.refId,
                           notificationId: n.id,
                         })
-                        onClose()
                         return
                       }
                       if (
-                        n.kind === 'coach_video_sent' &&
+                        (n.kind === 'coach_video_sent' || n.kind === 'coach_playlist_video') &&
                         n.refType === 'coach_sent_video' &&
                         n.refId
                       ) {
-                        navigation.navigate('StudentSentVideo', {
+                        navigation.replace('StudentSentVideo', {
                           sentVideoId: n.refId,
                           notificationId: n.id,
                         })
-                        onClose()
                         return
                       }
                       if (n.kind === 'coach_invite' && n.refType === 'coach_student_invite' && n.refId) {
@@ -294,6 +293,8 @@ export function NotificationsScreen({ onClose }: { onClose: () => void }) {
                     <View style={styles.textCol}>
                       <Text allowFontScaling={false} style={styles.rowTitle} numberOfLines={2}>
                         {(() => {
+                          if (n.kind === 'coach_review_ready') return t('notifications.coachReviewed')
+                          if (n.kind === 'coach_playlist_video') return t('notifications.coachUploaded')
                           const actor = friendActorName(n)
                           if (actor == null) return n.title
                           if (n.kind === 'club_invite') return t('clubMembership.notifInvite', { club: actor })

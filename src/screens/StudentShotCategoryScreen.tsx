@@ -51,6 +51,7 @@ export function StudentShotCategoryScreen() {
   const focusKey = usePageFocusKey()
 
   const selfAnalyze = studentParams?.flow === 'self-analyze'
+  const backKey = studentParams?.flow === 'coach-playlist' ? 'playlist.backToPlaylist' : 'studentProfile.backToUploads'
   const categories = selfAnalyze
     ? ANALYSIS_CORE_CATEGORIES.map((item) => ({
         key: item.coreGroup,
@@ -86,11 +87,11 @@ export function StudentShotCategoryScreen() {
             activeOpacity={0.85}
             style={styles.backRow}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            accessibilityLabel={t('studentProfile.backToUploads')}
+            accessibilityLabel={t(backKey)}
           >
             <Ionicons name="chevron-back" size={30} color={BACK_MUTED} />
             <Text allowFontScaling={false} style={[styles.backLabel, { fontFamily: fonts.regularFont }]}>
-              {t('studentProfile.backToUploads')}
+              {t(backKey)}
             </Text>
           </TouchableOpacity>
         </EntranceView>

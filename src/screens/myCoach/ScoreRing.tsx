@@ -10,7 +10,8 @@ function scoreToProgress(n: number) {
 
 type Props = {
   actualScore: number
-  lastScore: number
+  /** Omit to show only `actualScore`. */
+  lastScore?: number | null
   /** Theme font names */
   semiBoldFont: string
   size?: number
@@ -18,7 +19,8 @@ type Props = {
 
 export function MyCoachScoreRing({ actualScore, lastScore, semiBoldFont, size = DEFAULT_RING_SIZE }: Props) {
   const actualP = scoreToProgress(actualScore)
-  const lastP = scoreToProgress(lastScore)
+  const hasLast = typeof lastScore === 'number'
+  const lastP = hasLast ? scoreToProgress(lastScore) : 0
   const cx = size / 2
   const cy = size / 2
   const w = SCORE_RING_STROKE
@@ -45,28 +47,34 @@ export function MyCoachScoreRing({ actualScore, lastScore, semiBoldFont, size = 
             strokeDashoffset={lenOuter * (1 - actualP)}
           />
         </G>
-        <Circle cx={cx} cy={cy} r={innerR} stroke="rgba(43, 124, 255, 0.22)" strokeWidth={w} fill="none" />
-        <G transform={rotateTop}>
-          <Circle
-            cx={cx}
-            cy={cy}
-            r={innerR}
-            stroke="#2B7CFF"
-            strokeWidth={w}
-            fill="none"
-            strokeLinecap="round"
-            strokeDasharray={lenInner}
-            strokeDashoffset={lenInner * (1 - lastP)}
-          />
-        </G>
+        {hasLast ? (
+          <G>
+            <Circle cx={cx} cy={cy} r={innerR} stroke="rgba(43, 124, 255, 0.22)" strokeWidth={w} fill="none" />
+            <G transform={rotateTop}>
+              <Circle
+                cx={cx}
+                cy={cy}
+                r={innerR}
+                stroke="#2B7CFF"
+                strokeWidth={w}
+                fill="none"
+                strokeLinecap="round"
+                strokeDasharray={lenInner}
+                strokeDashoffset={lenInner * (1 - lastP)}
+              />
+            </G>
+          </G>
+        ) : null}
       </Svg>
       <View style={styles.ringInner} pointerEvents="none">
         <Text allowFontScaling={false} style={[styles.ringActual, { fontFamily: semiBoldFont }]}>
           {actualScore}
         </Text>
-        <Text allowFontScaling={false} style={[styles.ringLast, { fontFamily: semiBoldFont }]}>
-          {lastScore}
-        </Text>
+        {hasLast ? (
+          <Text allowFontScaling={false} style={[styles.ringLast, { fontFamily: semiBoldFont }]}>
+            {lastScore}
+          </Text>
+        ) : null}
       </View>
     </View>
   )

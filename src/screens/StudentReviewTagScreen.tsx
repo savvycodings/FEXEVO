@@ -24,6 +24,7 @@ import { EntranceView, usePageFocusKey } from '../components/PageEntrance'
 import { analysisCoreTitleKey, coachUploadCategoryTitleKey } from '../lib/coachStudentUploadShots'
 import { formatTrainSkillLevel, TRAIN_SKILL_LEVEL_IDS, type TrainSkillLevelId } from '../lib/trainSkillLevel'
 import { uploadCoachSentVideo } from '../lib/coachSentVideoUpload'
+import { PlaylistUploadPanel } from './coachPlaylist/PlaylistUploadPanel'
 import { completeSelfAnalyzeShot } from '../lib/pendingSelfAnalyzeShot'
 import { CAMERA_ANGLES, type CameraAngle, type CameraAngleId } from '../lib/cameraAngles'
 import { TEST_IDS } from '../lib/testIds'
@@ -85,6 +86,7 @@ export function StudentReviewTagScreen() {
 
   const { category, coreGroup, labelKey, labelLine2Key, peerUserId, strokePreset, flow } = route.params
   const selfAnalyze = flow === 'self-analyze'
+  const playlist = flow === 'coach-playlist'
   const [skillLevel, setSkillLevel] = useState<TrainSkillLevelId | null>(null)
   const [viewId, setViewId] = useState<CameraAngleId | null>(null)
   const [exampleAngleId, setExampleAngleId] = useState<CameraAngleId | null>(null)
@@ -348,6 +350,16 @@ export function StudentReviewTagScreen() {
           </View>
         </EntranceView>
 
+        {playlist ? (
+        <EntranceView index={3} replayKey={focusKey} style={styles.panel}>
+          <PlaylistUploadPanel
+            category={category}
+            strokePreset={strokePreset}
+            shotLabel={strokeLabel}
+            onDone={() => navigation.popTo('CoachPlaylist')}
+          />
+        </EntranceView>
+        ) : (
         <EntranceView index={3} replayKey={focusKey} style={styles.panel}>
           <Text allowFontScaling={false} style={[styles.sectionLabel, { fontFamily: fonts.regularFont }]}>
             {t('studentProfile.level')}
@@ -437,6 +449,7 @@ export function StudentReviewTagScreen() {
             )}
           </TouchableOpacity>
         </EntranceView>
+        )}
         </>
         )}
       </ScrollView>

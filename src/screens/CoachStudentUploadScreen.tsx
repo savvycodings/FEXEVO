@@ -27,7 +27,9 @@ import { authClient } from '../lib/auth-client'
 import { useContactJoints, type JointReading } from '../lib/jointsApi'
 import { pickCoachAnalysisLocale } from '../lib/coachLocaleAnalysis'
 import { normalizePoseData, resolveTotalFrames, type PoseFrameRow } from '../lib/techniquePose'
-import { poseAngle, type PoseAngleJoint } from '../lib/poseJointAngles'
+import { poseAngle, TORSO_ANGLE_ID, type PoseAngleJoint } from '../lib/poseJointAngles'
+import { headlineScoreFromAnalysis } from '../lib/techniqueScoreDisplay'
+import { getMainStackNavigation } from '../lib/mainStackNavigation'
 import { nearestPoseByFrame } from '../lib/techniquePose'
 import { actionPlanFixes, type PriorityFix } from './techniqueResults/priorityFixes'
 import { BodyPartGlyph } from './techniqueResults/bodyPartGlyphs'
@@ -129,20 +131,23 @@ export function CoachStudentUploadScreen() {
   const {
     peerName,
     peerLocation,
-    actualScore,
-    lastScore,
     peerImageUri,
     showNewVideoBadge,
     hasUnreadMessage,
     shotTitle,
     videoPath,
     analysisId,
+    reviewId,
+    shotScore: initialShotScore,
+    shotLastScore,
   } = route.params
+  const [shotScore, setShotScore] = useState<number | null>(initialShotScore ?? null)
 
   const videoRef = useRef<Video>(null)
   const overlayRef = useRef<TechniqueAnalysisVideoPanelHandle>(null)
   const [playing, setPlaying] = useState(false)
-  const [rate, setRate] = useState<(typeof SPEEDS)[number]>(1)
+  const [selectedRate, setSelectedRate] = useState<(typeof SPEEDS)[number] | null>(null)
+  const rate = selectedRate ?? 1
   const [showAngles, setShowAngles] = useState(false)
   const [videoWidth, setVideoWidth] = useState(0)
   const [loading, setLoading] = useState(!!analysisId)
@@ -187,6 +192,8 @@ export function CoachStudentUploadScreen() {
         }
         const metrics = body?.metrics
         const ai = metrics?.ai_analysis as Record<string, unknown> | undefined
+        const score = headlineScoreFromAnalysis(ai)
+        if (score != null && Number.isFinite(score)) setShotScore((prev) => prev ?? Math.round(score))
         const locale = pickCoachAnalysisLocale(ai, i18n.language)
         const technical = Array.isArray(locale?.technical_errors)
           ? locale.technical_errors.filter((line): line is string => typeof line === 'string')
@@ -238,6 +245,17 @@ export function CoachStudentUploadScreen() {
   }, [poseFrames, impactFrame])
 
   const side = contact?.side ?? (poseFrames.length ? dominantSide(poseFrames) : 'RIGHT')
+  const angleIds = useMemo(
+    () => [
+      `${side}_SHOULDER`,
+      `${side}_ELBOW`,
+      `${side}_WRIST`,
+      TORSO_ANGLE_ID,
+      'LEFT_KNEE',
+      'RIGHT_KNEE',
+    ],
+    [side]
+  )
 
   const reading = (id: BodyPartId): JointReading | null => {
     const joint = SERVED_JOINT_FOR[id] ?? null
@@ -313,26 +331,11 @@ export function CoachStudentUploadScreen() {
     setShowAngles((prev) => !prev)
   }, [pausePlayers])
 
-  useEffect(() => {
-    if (!showAngles) return
-    let cancelled = false
-    const timer = setTimeout(() => {
-      void (async () => {
-        if (cancelled) return
-        await overlayRef.current?.setRateAsync(rate)
-        await overlayRef.current?.playAsync()
-        if (!cancelled) setPlaying(true)
-      })()
-    }, 280)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [showAngles, videoWidth])
-
   const onRate = useCallback(
-    async (next: (typeof SPEEDS)[number]) => {
-      setRate(next)
+    async (tapped: (typeof SPEEDS)[number]) => {
+      const selection = selectedRate === tapped ? null : tapped
+      const next = selection ?? 1
+      setSelectedRate(selection)
       if (showAngles) {
         await overlayRef.current?.setRateAsync(next)
         if (playing) await overlayRef.current?.playAsync()
@@ -342,8 +345,14 @@ export function CoachStudentUploadScreen() {
       if (!player) return
       await player.setRateAsync(next, true)
     },
-    [showAngles, playing]
+    [selectedRate, showAngles, playing]
   )
+
+  const openReviewEditor = useCallback(async () => {
+    if (!reviewId) return
+    await pausePlayers()
+    getMainStackNavigation(navigation)?.navigate('CoachReviewEditor', { reviewId })
+  }, [navigation, pausePlayers, reviewId])
 
   const onStatus = useCallback((status: AVPlaybackStatus) => {
     if (!status.isLoaded) return
@@ -392,12 +401,14 @@ export function CoachStudentUploadScreen() {
               ) : null}
             </View>
           </View>
-          <MyCoachScoreRing
-            actualScore={actualScore}
-            lastScore={lastScore}
-            semiBoldFont={theme.semiBoldFont}
-            size={52}
-          />
+          {shotScore != null ? (
+            <MyCoachScoreRing
+              actualScore={Math.round(shotScore)}
+              lastScore={shotLastScore != null ? Math.round(shotLastScore) : null}
+              semiBoldFont={theme.semiBoldFont}
+              size={52}
+            />
+          ) : null}
         </View>
 
         <Text allowFontScaling={false} style={[styles.shotTitle, { fontFamily: theme.semiBoldFont }]}>
@@ -466,7 +477,7 @@ export function CoachStudentUploadScreen() {
                     if (next > 0) setVideoWidth((prev) => (prev === next ? prev : next))
                   }}
                 >
-                  {showAngles && videoWidth > 0 ? (
+                  {showAngles && videoWidth > 0 && !loading ? (
                     <TechniqueAnalysisVideoPanel
                       ref={overlayRef}
                       videoUri={clipUri}
@@ -476,10 +487,16 @@ export function CoachStudentUploadScreen() {
                       poseFrames={poseFrames}
                       totalVidFrames={totalFrames && totalFrames > 0 ? totalFrames : 1}
                       showLegend={false}
+                      showDetailedPoseOverlay
+                      detailedChrome="none"
+                      showJointAngles
+                      jointAngleIds={angleIds}
+                      showDetections={false}
                       showPlaybackControls={false}
                       isLooping
                       playbackRate={rate}
-                      autoPlay={false}
+                      autoPlay
+                      onPlayingChange={setPlaying}
                     />
                   ) : (
                     <Video
@@ -502,19 +519,23 @@ export function CoachStudentUploadScreen() {
                         <TouchableOpacity
                           key={speed}
                           onPress={() => void onRate(speed)}
-                          style={styles.speedBtn}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: selectedRate === speed }}
+                          style={[styles.speedBtn, selectedRate === speed && styles.speedBtnSelected]}
                         >
                           <Text allowFontScaling={false} style={[styles.speedText, { fontFamily: theme.mediumFont }]}>
                             {speed}x
                           </Text>
                         </TouchableOpacity>
                       ))}
-                      <Image
-                        source={ICON_PENCIL}
-                        style={styles.pencilBtn}
-                        resizeMode="contain"
-                        accessibilityLabel="Edit"
-                      />
+                      <TouchableOpacity
+                        onPress={() => void openReviewEditor()}
+                        disabled={!reviewId}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('coachReview.openDrawingTools')}
+                      >
+                        <Image source={ICON_PENCIL} style={styles.pencilBtn} resizeMode="contain" />
+                      </TouchableOpacity>
                     </View>
                   </View>
                 </View>
@@ -750,12 +771,13 @@ const styles = StyleSheet.create({
     width: 40,
     height: 32,
     borderRadius: 5,
-    paddingTop: 8,
-    paddingBottom: 8,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#041641',
   },
+  speedBtnSelected: { borderColor: '#2AB4FF' },
   speedText: { color: '#86A7D2', fontSize: 11 },
   pencilBtn: {
     width: 32,

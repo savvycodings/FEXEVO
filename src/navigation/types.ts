@@ -91,7 +91,7 @@ export type CoachStudentChatParams = {
 };
 
 /** Coach send keeps today's upload. Self-analyze returns the tags to AI Coach. */
-export type ShotStepperFlow = "coach-send" | "self-analyze";
+export type ShotStepperFlow = "coach-send" | "self-analyze" | "coach-playlist";
 
 export type UserShotDeclaration = {
   category: TrainCategory;
@@ -124,6 +124,12 @@ export type CoachStudentUploadParams = CoachStudentChatParams & {
   shotTitle: string;
   videoPath: string;
   analysisId: string | null;
+  /** Coach review opened by the pencil icon. */
+  reviewId?: string | null;
+  /** Score for this shot, shown in the student tile ring. */
+  shotScore?: number | null;
+  /** Score of the student's previous shot, when there is one. */
+  shotLastScore?: number | null;
 };
 
 export type MyCoachTabStackParamList = {
@@ -252,6 +258,8 @@ export type MainStackParamList = {
   StudentCoachReview: { reviewId: string; notificationId?: string };
   /** Student: play a video a coach sent directly. */
   StudentSentVideo: { sentVideoId: string; notificationId?: string };
+  /** Coach: one of their playlist videos, with an editable difficulty. */
+  CoachPlaylistVideo: { videoId: string };
   /** Admin hub: browse members by coach/student role (same card style as hub). */
   AdminMembers: { filter: "all" | "coach" | "student" };
 };
