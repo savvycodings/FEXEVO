@@ -91,6 +91,15 @@ type FetchResult<T> = { data?: T | null; error?: { status?: number; message?: st
 
 const CONTEXT_TIMEOUT_MS = 25_000
 const CHAT_TIMEOUT_MS = 75_000
+const SPEECH_TIMEOUT_MS = 45_000
+
+export type CoachSpeechPart = 'lead' | 'rest' | 'full'
+
+export type CoachSpeechClip = {
+  audioBase64: string
+  mimeType: string
+  restText?: string
+}
 
 async function post<T>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
   const res = (await authClient.$fetch(path, {
@@ -164,18 +173,28 @@ export async function sendCoachChat(
 /** Returns null when the voice instance is offline so callers stay text-only. */
 export async function fetchCoachSpeech(
   text: string,
-  locale?: string
-): Promise<{ audioBase64: string; mimeType: string } | null> {
+  locale?: string,
+  part: CoachSpeechPart = 'full'
+): Promise<CoachSpeechClip | null> {
   try {
-    const data = await post<{ audioBase64?: string; mimeType?: string }>('/coach-character/speech', {
-      text,
-      locale: locale || undefined,
-    })
+    const data = await post<{ audioBase64?: string; mimeType?: string; restText?: string }>(
+      '/coach-character/speech',
+      {
+        text,
+        locale: locale || undefined,
+        part,
+      },
+      SPEECH_TIMEOUT_MS
+    )
     if (!data.audioBase64) {
       console.warn('[CoachAssistant] speech response missing audioBase64')
       return null
     }
-    return { audioBase64: data.audioBase64, mimeType: data.mimeType || 'audio/wav' }
+    return {
+      audioBase64: data.audioBase64,
+      mimeType: data.mimeType || 'audio/mpeg',
+      restText: data.restText?.trim() || undefined,
+    }
   } catch (e) {
     console.warn('[CoachAssistant] speech request failed (voice offline or network)', e)
     return null

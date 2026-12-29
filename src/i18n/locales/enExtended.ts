@@ -1384,6 +1384,7 @@ export const enExtended = {
       historyTheme: "Focus: {{theme}}",
       historySessions: "Reviewing {{count}} sessions",
       historyNotes: "Pulling trends from your history",
+      followUp: "Adding the next detail",
       answer: "Writing your answer",
     },
   },

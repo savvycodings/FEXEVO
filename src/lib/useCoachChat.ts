@@ -15,12 +15,15 @@ import {
   sendCoachChat,
   transcribeCoachAudio,
   type CoachChatTurn,
+  type CoachSpeechClip,
 } from './coachCharacterApi'
 
-const FIRST_STEP_MS = 450
-const STEP_MS = 700
+const FIRST_STEP_MS = 160
+const STEP_MS = 220
 /** Longest the trace waits on the shot step for its frame before moving on. */
-const CLIP_WAIT_MS = 4000
+const CLIP_WAIT_MS = 500
+const FOLLOW_UP =
+  /\b(tell me more|more detail|go on|what else|explain more|say more|and then|dime m[aá]s|cu[eé]ntame m[aá]s|sigue)\b/i
 
 export type CoachChatMessage = CoachChatTurn & {
   id: string
@@ -29,6 +32,7 @@ export type CoachChatMessage = CoachChatTurn & {
   animate?: boolean
   viaVoice?: boolean
   audioUri?: string
+  restAudioUri?: string
   audioLoading?: boolean
 }
 
@@ -100,6 +104,7 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
   const activeRef = useRef(active)
   const mountedRef = useRef(true)
   const autoPlaySeqRef = useRef(0)
+  const leadDoneRef = useRef(new Set<string>())
   messagesRef.current = messages
   mutedRef.current = muted
   activeRef.current = active
@@ -116,9 +121,7 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
     if (cur) await cur.sound.unloadAsync().catch(() => {})
   }, [])
 
-  const playMessage = useCallback(async (id: string) => {
-    const uri = messagesRef.current.find((m) => m.id === id)?.audioUri
-    if (!uri) return
+  const playUri = useCallback(async (id: string, uri: string) => {
     const prev = soundRef.current
     soundRef.current = null
     if (prev) await prev.sound.unloadAsync().catch(() => {})
@@ -137,9 +140,15 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
         if (soundRef.current?.sound !== sound || !mountedRef.current) return
         if (!status.isLoaded) return
         if (status.didJustFinish) {
+          const restUri = messagesRef.current.find((m) => m.id === id)?.restAudioUri
+          const playingLead = messagesRef.current.find((m) => m.id === id)?.audioUri === uri
           soundRef.current = null
           setPlayback(IDLE_PLAYBACK)
           void sound.unloadAsync().catch(() => {})
+          if (playingLead) {
+            leadDoneRef.current.add(id)
+            if (restUri) void playUri(id, restUri)
+          }
           return
         }
         setPlayback({
@@ -156,6 +165,15 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
     }
   }, [])
 
+  const playMessage = useCallback(
+    async (id: string) => {
+      const uri = messagesRef.current.find((m) => m.id === id)?.audioUri
+      if (!uri) return
+      await playUri(id, uri)
+    },
+    [playUri]
+  )
+
   const togglePlay = useCallback(
     async (id: string) => {
       const cur = soundRef.current
@@ -171,37 +189,76 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
     [playMessage]
   )
 
+  const writeSpeechFile = useCallback(async (id: string, audio: CoachSpeechClip, suffix: string) => {
+    const ext = audio.mimeType.includes('mpeg') ? 'mp3' : 'wav'
+    const uri = `${FileSystem.cacheDirectory}coach-reply-${id}-${suffix}-${Date.now()}.${ext}`
+    await FileSystem.writeAsStringAsync(uri, audio.audioBase64, { encoding: FileSystem.EncodingType.Base64 })
+    audioFilesRef.current.add(uri)
+    return uri
+  }, [])
+
+  const maybeAutoPlay = useCallback(
+    (id: string, seq: number) => {
+      const msg = messagesRef.current.find((m) => m.id === id)
+      if (!msg?.content || !msg.audioUri) return
+      if (seq === autoPlaySeqRef.current && !mutedRef.current && activeRef.current) {
+        void playMessage(id)
+      }
+    },
+    [playMessage]
+  )
+
   const loadSpeech = useCallback(
     async (id: string, text: string) => {
       const seq = ++autoPlaySeqRef.current
       updateMessage(id, { audioLoading: true })
-      const audio = await fetchCoachSpeech(text, lang)
+      const lead = await fetchCoachSpeech(text, lang, 'lead')
       if (!mountedRef.current) return
-      if (!audio) {
+      if (!lead) {
         updateMessage(id, { audioLoading: false })
         return
       }
-      const ext = audio.mimeType.includes('mpeg') ? 'mp3' : 'wav'
-      const uri = `${FileSystem.cacheDirectory}coach-reply-${id}-${Date.now()}.${ext}`
+      let leadUri: string
       try {
-        await FileSystem.writeAsStringAsync(uri, audio.audioBase64, { encoding: FileSystem.EncodingType.Base64 })
+        leadUri = await writeSpeechFile(id, lead, 'lead')
       } catch (e) {
         console.warn('[CoachAssistant] voice write failed', e)
         if (mountedRef.current) updateMessage(id, { audioLoading: false })
         return
       }
       if (!mountedRef.current) {
-        void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
+        void FileSystem.deleteAsync(leadUri, { idempotent: true }).catch(() => {})
         return
       }
-      audioFilesRef.current.add(uri)
-      messagesRef.current = messagesRef.current.map((m) => (m.id === id ? { ...m, audioUri: uri } : m))
-      updateMessage(id, { audioUri: uri, audioLoading: false })
-      if (seq === autoPlaySeqRef.current && !mutedRef.current && activeRef.current) {
-        void playMessage(id)
+      messagesRef.current = messagesRef.current.map((m) => (m.id === id ? { ...m, audioUri: leadUri } : m))
+      updateMessage(id, { audioUri: leadUri, audioLoading: false })
+      maybeAutoPlay(id, seq)
+
+      if (!lead.restText) return
+      const rest = await fetchCoachSpeech(lead.restText, lang, 'rest')
+      if (!mountedRef.current || !rest) return
+      try {
+        const restUri = await writeSpeechFile(id, rest, 'rest')
+        if (!mountedRef.current) {
+          void FileSystem.deleteAsync(restUri, { idempotent: true }).catch(() => {})
+          return
+        }
+        messagesRef.current = messagesRef.current.map((m) => (m.id === id ? { ...m, restAudioUri: restUri } : m))
+        updateMessage(id, { restAudioUri: restUri })
+        if (
+          seq === autoPlaySeqRef.current &&
+          !mutedRef.current &&
+          activeRef.current &&
+          leadDoneRef.current.has(id) &&
+          !soundRef.current
+        ) {
+          void playUri(id, restUri)
+        }
+      } catch (e) {
+        console.warn('[CoachAssistant] rest voice write failed', e)
       }
     },
-    [updateMessage, playMessage, lang]
+    [updateMessage, playMessage, playUri, lang, writeSpeechFile, maybeAutoPlay]
   )
 
   const stopRecording = useCallback(async (): Promise<string | null> => {
@@ -274,12 +331,21 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
       setPending(true)
 
       const replyPromise = sendCoachChat(history, analysisId, lang).then(
-        (reply) => ({ ok: true as const, reply }),
+        (reply) => {
+          if (reply) void loadSpeech(coachId, reply)
+          return { ok: true as const, reply }
+        },
         (error: unknown) => ({ ok: false as const, error })
       )
       try {
-        const ctx = await fetchCoachContext(text, analysisId, lang)
-        const steps = buildCoachTraceSteps(t, ctx, videoUri, lang)
+        const followUp = FOLLOW_UP.test(text)
+        const ctx = followUp ? null : await fetchCoachContext(text, analysisId, lang)
+        const steps = followUp
+          ? [
+              { id: 'question', icon: 'chatbubble-ellipses-outline' as const, label: t('coachCharacter.trace.question'), status: 'pending' as const },
+              { id: 'followup', icon: 'chatbubbles-outline' as const, label: t('coachCharacter.trace.followUp'), status: 'pending' as const },
+            ]
+          : buildCoachTraceSteps(t, ctx!, videoUri, lang)
         const clipSteps = new Map<number, Promise<unknown>>()
         steps.forEach((s, i) => {
           if (s.content?.type === 'video') clipSteps.set(i, clipThumbnail(s.content.uri))
@@ -306,6 +372,9 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
           setNotice(t('coachCharacter.errorReply'))
           return
         }
+        messagesRef.current = messagesRef.current.map((m) =>
+          m.id === coachId ? { ...m, content: result.reply, thinking: false } : m
+        )
         updateMessage(coachId, {
           content: result.reply,
           thinking: false,
@@ -315,8 +384,7 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
             durationMs: Date.now() - startedAt,
           },
         })
-        // Every answer is spoken, including plans and trends that do not attach a clip.
-        void loadSpeech(coachId, result.reply)
+        maybeAutoPlay(coachId, autoPlaySeqRef.current)
       } catch (e) {
         console.warn('[CoachAssistant] send failed', e)
         if (!mountedRef.current) return
@@ -326,7 +394,7 @@ export function useCoachChat({ analysisId, videoUri, active, onFirstMessage }: O
         if (mountedRef.current) setPending(false)
       }
     },
-    [input, pending, analysisId, lang, videoUri, onFirstMessage, updateMessage, loadSpeech, t]
+    [input, pending, analysisId, lang, videoUri, onFirstMessage, updateMessage, loadSpeech, maybeAutoPlay, t]
   )
 
   const startHold = useCallback(async () => {

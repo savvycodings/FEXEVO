@@ -1385,6 +1385,7 @@ export const esExtended = {
       historyTheme: "Enfoque: {{theme}}",
       historySessions: "Revisando {{count}} sesiones",
       historyNotes: "Sacando tendencias de tu historial",
+      followUp: "Añadiendo el siguiente detalle",
       answer: "Escribiendo tu respuesta",
     },
   },
