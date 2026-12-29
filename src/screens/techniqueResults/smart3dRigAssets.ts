@@ -5,9 +5,10 @@
  *              its 22 driven bones use the same names / identity bind axes as v13
  *              (all other CC bones — fingers, twists, face — ride along unchanged).
  *              Previous figure: player-rigged-v13.glb (kept in assets for rollback).
- * Your Shot  → AXEVO Silver (Open Hands), same one-time bone conversion as Ideal Form.
- *              Left/right GLBs parent AXEVO_Racket (carried over from the Azure Champion
- *              racket) under the striking hand. Previous: azure-champion-*.glb (kept for rollback).
+ * Your Shot  → AXEVO Navy V41, same 101-bone rig as the previous silver figure.
+ *              Left/right means the racket hand: AXEVO_Racket is parented under that hand.
+ *              Previous player figures, kept unused for rollback: your-shot-silver-*.glb,
+ *              azure-champion-*.glb.
  */
 
 /**
@@ -18,8 +19,8 @@
 export const RIGGED_IDEAL = require('../../../assets/smart3d/models/ideal-navy-right.glb') as number
 const RIGGED_IDEAL_LEFT = require('../../../assets/smart3d/models/ideal-navy-left.glb') as number
 
-const RIGGED_LEFT = require('../../../assets/smart3d/models/your-shot-silver-left.glb') as number
-const RIGGED_RIGHT = require('../../../assets/smart3d/models/your-shot-silver-right.glb') as number
+const RIGGED_LEFT = require('../../../assets/smart3d/models/your-shot-navy-v41-left.glb') as number
+const RIGGED_RIGHT = require('../../../assets/smart3d/models/your-shot-navy-v41-right.glb') as number
 
 export type RigHand = 'left' | 'right'
 

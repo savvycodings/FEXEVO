@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { AlignedPose } from './smart3dPoseAlign'
 import type { RigCalibration } from './smart3dRigCalib'
 import { V13_HINGES } from './smart3dRigProfile'
+import { balancePlayerFeet, clearPlayerArm } from './smart3dYourShot'
 
 const _parentQ = new THREE.Quaternion()
 const _parentInv = new THREE.Quaternion()
@@ -16,6 +17,17 @@ const _rootPos = new THREE.Vector3()
 const _worldA = new THREE.Vector3()
 const _worldB = new THREE.Vector3()
 const _tmp = new THREE.Vector3()
+const _fore = new THREE.Vector3()
+const _finger = new THREE.Vector3()
+const _racketW = new THREE.Vector3()
+const _projA = new THREE.Vector3()
+const _projB = new THREE.Vector3()
+const _racketTarget = new THREE.Vector3()
+const _spin = new THREE.Quaternion()
+/** Racket long axis in the striking hand's local frame, measured from the player GLBs. */
+const _racketAxis = new THREE.Vector3(0, 1, 0)
+/** Wrist flexion, extension, and deviation together. A ready hold stays near straight; a stroke may cock this far. */
+const WRIST_LIMIT = THREE.MathUtils.degToRad(38)
 
 /** Stick joint (figure-group local) → world, for setBoneWorldAim. */
 function stickWorld(local: THREE.Vector3, space: THREE.Object3D | null, out: THREE.Vector3) {
@@ -54,6 +66,87 @@ function setBoneWorldAim(
   else bone.quaternion.copy(bindQ).slerp(localAimed, weight)
   bone.updateMatrix()
   bone.updateWorldMatrix(false, false)
+}
+
+function rotateBoneAroundAxis(bone: THREE.Bone, axis: THREE.Vector3, angle: number) {
+  if (axis.lengthSq() < 1e-10 || Math.abs(angle) < 1e-5) return
+  bone.updateWorldMatrix(true, false)
+  const parent = bone.parent as THREE.Object3D | null
+  if (parent) parent.getWorldQuaternion(_parentQ)
+  else _parentQ.identity()
+  bone.getWorldQuaternion(_boneW)
+  _spin.setFromAxisAngle(_tmp.copy(axis).normalize(), angle)
+  _spin.multiply(_boneW)
+  _parentInv.copy(_parentQ).invert()
+  bone.quaternion.copy(_parentInv.multiply(_spin))
+  bone.updateMatrix()
+  bone.updateWorldMatrix(false, false)
+}
+
+/**
+ * Keep the wrist near straight and follow the tracked racket head.
+ * The hand starts with the fingers continuing the forearm. Pronation rolls the
+ * racket toward the tracked direction. The wrist then cocks only as far as a
+ * natural bend, so the head can still rise or drop when the image does that.
+ */
+function aimRacketHand(
+  hand: THREE.Bone,
+  lower: THREE.Bone,
+  bindH: THREE.Quaternion,
+  targetWorld: THREE.Vector3
+) {
+  _racketTarget.copy(targetWorld)
+  if (_racketTarget.lengthSq() < 1e-10) return
+  _racketTarget.normalize()
+
+  hand.quaternion.copy(bindH)
+  hand.updateMatrix()
+  hand.updateWorldMatrix(true, false)
+  lower.getWorldPosition(_worldA)
+  hand.getWorldPosition(_worldB)
+  _fore.copy(_worldB).sub(_worldA)
+  if (_fore.lengthSq() < 1e-10) return
+  _fore.normalize()
+
+  hand.getWorldQuaternion(_boneW)
+  _finger.copy(_fore).applyQuaternion(_parentInv.copy(_boneW).invert()).normalize()
+  _racketW.copy(_racketAxis).applyQuaternion(_boneW).normalize()
+
+  // Straight-wrist roll: swing the racket around the forearm toward the tracked head.
+  _projA.copy(_racketW).addScaledVector(_fore, -_racketW.dot(_fore))
+  _projB.copy(_racketTarget).addScaledVector(_fore, -_racketTarget.dot(_fore))
+  if (_projA.lengthSq() > 1e-8 && _projB.lengthSq() > 1e-8) {
+    _projA.normalize()
+    _projB.normalize()
+    const sin = _midA.crossVectors(_projA, _projB).dot(_fore)
+    const cos = THREE.MathUtils.clamp(_projA.dot(_projB), -1, 1)
+    rotateBoneAroundAxis(hand, _fore, Math.atan2(sin, cos))
+  }
+
+  hand.updateWorldMatrix(true, false)
+  hand.getWorldQuaternion(_boneW)
+  _racketW.copy(_racketAxis).applyQuaternion(_boneW).normalize()
+  const off = Math.acos(THREE.MathUtils.clamp(_racketW.dot(_racketTarget), -1, 1))
+  if (off > 1e-4) {
+    _tmp.crossVectors(_racketW, _racketTarget)
+    if (_tmp.lengthSq() < 1e-10) {
+      // Opposite the tracked head: cock around the finger axis so the wrist stays the hinge.
+      _projA.copy(_finger).applyQuaternion(_boneW).normalize()
+      _tmp.crossVectors(_racketW, _projA)
+    }
+    if (_tmp.lengthSq() >= 1e-10) {
+      rotateBoneAroundAxis(hand, _tmp, Math.min(off, WRIST_LIMIT))
+    }
+  }
+
+  // A cock past the limit would fold the hand off the forearm. Ease it back.
+  hand.getWorldQuaternion(_boneW)
+  _projA.copy(_finger).applyQuaternion(_boneW).normalize()
+  const wrist = Math.acos(THREE.MathUtils.clamp(_projA.dot(_fore), -1, 1))
+  if (wrist > WRIST_LIMIT) {
+    _tmp.crossVectors(_projA, _fore)
+    if (_tmp.lengthSq() >= 1e-10) rotateBoneAroundAxis(hand, _tmp, wrist - WRIST_LIMIT)
+  }
 }
 
 function mid(pose: AlignedPose, a: string, b: string): THREE.Vector3 | null {
@@ -607,7 +700,8 @@ function orientHead(
   bind: Map<string, THREE.Quaternion>,
   pose: AlignedPose,
   calib: RigCalibration,
-  space: THREE.Object3D | null
+  space: THREE.Object3D | null,
+  yourShot: boolean
 ): boolean {
   const neck = bonesByName.get('Neck')
   const head = bonesByName.get('Head')
@@ -657,11 +751,16 @@ function orientHead(
 
   // Turn: free up to what a neck allows relative to the shoulders.
   const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
-  const yaw = eulTorso.y + THREE.MathUtils.clamp(wrap(eulHead.y - eulTorso.y), -70 * D2R, 70 * D2R)
+  const trust = yourShot && earsOk
+    ? (1 - THREE.MathUtils.smoothstep(Math.abs(earVec.y) / earLen, 0, 0.45)) *
+      THREE.MathUtils.smoothstep(earLen, 0.05, 0.1)
+    : 1
+  const yaw = eulTorso.y + trust * THREE.MathUtils.clamp(wrap(eulHead.y - eulTorso.y), -70 * D2R, 70 * D2R)
   // Nod: nose sits below the ear line even when looking straight ahead (anatomy).
-  const pitch = THREE.MathUtils.clamp(eulHead.x + NOSE_EAR_PITCH, -35 * D2R, 38 * D2R)
+  const pitch = THREE.MathUtils.lerp(0.4 * NOSE_EAR_PITCH,
+    THREE.MathUtils.clamp(eulHead.x + NOSE_EAR_PITCH, -35 * D2R, 38 * D2R), trust)
   // Tilt: a padel player keeps the head level; take only a small share of what the ears say.
-  const roll = THREE.MathUtils.clamp(eulHead.z * 0.3, -7 * D2R, 7 * D2R)
+  const roll = trust * THREE.MathUtils.clamp(eulHead.z * 0.3, -7 * D2R, 7 * D2R)
   const headWorld = new THREE.Quaternion().setFromEuler(_eul.set(pitch, yaw, roll, 'YXZ'))
 
   // Neck: blend from "riding the chest" toward the head's orientation.
@@ -698,7 +797,10 @@ export function applyIkRetarget(
   pose: AlignedPose,
   calib: RigCalibration,
   bindPos?: Map<string, THREE.Vector3>,
-  space?: THREE.Object3D | null
+  space?: THREE.Object3D | null,
+  yourShot = false,
+  shoeHeights?: () => number[],
+  racketSide: 'LEFT' | 'RIGHT' = 'RIGHT'
 ): number {
   const spaceRoot = space ?? null
   const driven = new Set([
@@ -752,6 +854,11 @@ export function applyIkRetarget(
   for (const leg of legs) {
     aimed += solveLeg(leg, bonesByName, restDirs, bind, bindPos, pose, calib, spaceRoot)
   }
+  if (yourShot && shoeHeights) {
+    const adjust = balancePlayerFeet(pose,calib,shoeHeights())
+    const leg = adjust && legs.find(l=>l.side === adjust.side)
+    if (adjust && leg) aimed += solveLeg(leg,bonesByName,restDirs,bind,bindPos,adjust.pose,calib,spaceRoot)
+  }
   // Corrective half-angle bone at the knee (no-op on rigs without it).
   if (driveShareBone(bonesByName, 'CC_Base_L_KneeShareBone', 'LeftUpperLeg', 'LeftLowerLeg', bind)) aimed++
   if (driveShareBone(bonesByName, 'CC_Base_R_KneeShareBone', 'RightUpperLeg', 'RightLowerLeg', bind)) aimed++
@@ -798,7 +905,9 @@ export function applyIkRetarget(
       stickWorld(elbow, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
       if (d.lengthSq() > 1e-10) {
-        setBoneWorldAim(upper, bindU, restU, d.normalize(), 1)
+        d.normalize()
+        if (yourShot) clearPlayerArm(d, arm.side, bonesByName, calib)
+        setBoneWorldAim(upper, bindU, restU, d, 1)
         aimed++
       }
       upper.updateWorldMatrix(true, true)
@@ -819,6 +928,17 @@ export function applyIkRetarget(
     const bindH = bind.get(arm.hand)
     const restH = restDirs.get(arm.hand)
     if (hand && bindH && restH && elbow && wrist) {
+      // The racket rides on the hand's local +Y, which is not the forearm. On Your Shot,
+      // aim that axis at the tracked racket so a downward forearm cannot point the head down.
+      if (yourShot && pose.racketDir && arm.side === racketSide && pose.racketDir.lengthSq() > 1e-8) {
+        _toTarget.copy(pose.racketDir)
+        if (spaceRoot) _toTarget.transformDirection(spaceRoot.matrixWorld)
+        if (_toTarget.lengthSq() > 1e-10) {
+          aimRacketHand(hand, lower, bindH, _toTarget)
+          aimed++
+          continue
+        }
+      }
       stickWorld(elbow, spaceRoot, _worldA)
       stickWorld(wrist, spaceRoot, _worldB)
       const d = _worldB.sub(_worldA)
@@ -859,7 +979,7 @@ export function applyIkRetarget(
     }
   }
 
-  const headDone = orientHead(bonesByName, bind, pose, calib, spaceRoot)
+  const headDone = orientHead(bonesByName, bind, pose, calib, spaceRoot, yourShot)
   if (headDone) aimed++
   if (!headDone && neck && bindN && restN && skullTarget) {
     stickWorld(skullTarget, spaceRoot, _worldA)

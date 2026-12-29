@@ -225,9 +225,9 @@ function smoothTracks(
  * Width/height of the source video, recovered from the clip: the aspect for which the
  * image-plane direction of well-tracked limbs best agrees with the metric world x/y.
  */
-function estimateImageAspect(frames: PoseFrameRow[]): number | null {
+function estimateImageAspect(frames: PoseFrameRow[], paired?: ReturnType<typeof pairedOffsets>): number | null {
   const samples: Array<[number, number, number, number]> = [] // ix, iy, wx, wy
-  for (const row of frames) {
+  for (const [i,row] of frames.entries()) {
     if (!row.world) continue
     for (const [parent, child] of RIGID_SEGMENTS) {
       const la = row.landmarks[parent]
@@ -236,11 +236,12 @@ function estimateImageAspect(frames: PoseFrameRow[]): number | null {
       const wb = row.world[child]
       if (!la || !lb || !wa || !wb) continue
       if (vis(row, parent) < 0.7 || vis(row, child) < 0.7) continue
-      const wx = wb.x - wa.x
-      const wy = wb.y - wa.y
+      const link = paired?.(i,parent,child)
+      const wx = link?.x ?? wb.x - wa.x
+      const wy = link?.y ?? wb.y - wa.y
       if (Math.hypot(wx, wy) < 0.08) continue
-      const ix = lb.x - la.x
-      const iy = lb.y - la.y
+      const ix = link?.ix ?? lb.x - la.x
+      const iy = link?.iy ?? lb.y - la.y
       if (Math.hypot(ix, iy) < 0.03) continue
       samples.push([ix, iy, wx, wy])
     }
@@ -325,8 +326,12 @@ function estimateImageCalib(frames: PoseFrameRow[]): { aspect: number; zGain: nu
   return Number.isFinite(bestA) ? { aspect: bestA, zGain: bestG } : null
 }
 
-function refineLimbDirections(frames: PoseFrameRow[], aspect: number): PoseFrameRow[] {
-  return frames.map((row) => {
+type Offset = { x: number; y: number; z: number; ix: number; iy: number }
+
+function refineLimbDirections(frames: PoseFrameRow[], aspect: number,
+  offsets?: (i: number, parent: string, child: string) => Offset | null
+): PoseFrameRow[] {
+  return frames.map((row, i) => {
     if (!row.world) return row
     const world: Record<string, WorldLandmarkPoint> = { ...row.world }
     const moved = new Map<string, Vec3>()
@@ -335,15 +340,16 @@ function refineLimbDirections(frames: PoseFrameRow[], aspect: number): PoseFrame
       const childOld = row.world[childName]
       if (!parentOld || !childOld) continue
       const parentNew = moved.get(parentName) ?? parentOld
-      const dw = { x: childOld.x - parentOld.x, y: childOld.y - parentOld.y, z: childOld.z - parentOld.z }
+      const paired = offsets?.(i, parentName, childName)
+      const dw = paired ?? { x: childOld.x - parentOld.x, y: childOld.y - parentOld.y, z: childOld.z - parentOld.z }
       const mag = Math.hypot(dw.x, dw.y)
       const la = row.landmarks[parentName]
       const lb = row.landmarks[childName]
       let ox = dw.x
       let oy = dw.y
       if (la && lb && mag > 1e-3) {
-        const ix = (lb.x - la.x) * aspect
-        const iy = lb.y - la.y
+        const ix = (paired?.ix ?? (lb.x - la.x)) * aspect
+        const iy = paired?.iy ?? (lb.y - la.y)
         const im = Math.hypot(ix, iy)
         const k =
           Math.max(0, Math.min(1, (Math.min(vis(row, parentName), vis(row, childName)) - 0.35) / 0.45)) * 0.85
@@ -435,20 +441,101 @@ function fillLostLimbJoints(frames: PoseFrameRow[]): PoseFrameRow[] {
 /** Cache so the same clip is only refined once (Figure remounts / both figures). */
 const cache = new WeakMap<PoseFrameRow[], PoseFrameRow[]>()
 
-export function refinePoseFrames(frames: PoseFrameRow[]): PoseFrameRow[] {
+// Average simultaneous segment offsets. Differently weighted endpoints can otherwise
+// subtract an elbow from a wrist several frames earlier in a fast swing.
+function pairedOffsets(frames: PoseFrameRow[], confidence: Array<Map<string, number>>) {
+  const sigma = SMOOTH_SIGMA_STEPS * Math.min(2, medianFrameStep(frames))
+  const reach = sigma * 2.6
+  return (i: number, parent: string, child: string): Offset | null => {
+    let x = 0, y = 0, z = 0, ix = 0, iy = 0, mass = 0, imageMass = 0, length = 0
+    const frame = frames[i]!.frame
+    let lo = i
+    while (lo && frame - frames[lo - 1]!.frame <= reach) --lo
+    for (let j = lo; j < frames.length && frames[j]!.frame - frame <= reach; ++j) {
+      const r = frames[j]!
+      const a = r.world?.[parent], b = r.world?.[child]
+      const p = r.landmarks[parent], q = r.landmarks[child]
+      if (!a || !b || !p || !q) continue
+      const c = confidence[j]!
+      const g = Math.exp(-0.5 * ((r.frame - frame) / sigma) ** 2)
+      const w = g * Math.min(c.get(parent) ?? MIN_CONF, c.get(child) ?? MIN_CONF)
+      // A suspect world length need not invalidate a visible image direction.
+      if (!w) continue
+      const iw = g * Math.max(MIN_CONF, Math.min(vis(r, parent), vis(r, child)) ** 2)
+      const len = dist3(a, b)
+      if (len < 1e-6) continue
+      x += (b.x - a.x) * w / len
+      y += (b.y - a.y) * w / len
+      z += (b.z - a.z) * w / len
+      length += len * w
+      ix += (q.x - p.x) * iw
+      iy += (q.y - p.y) * iw
+      imageMass += iw
+      mass += w
+    }
+    const norm = Math.hypot(x,y,z)
+    if (!mass || !imageMass || norm < 1e-6) return null
+    const scale = length / (mass * norm)
+    return {x:x*scale, y:y*scale, z:z*scale, ix:ix/imageMass, iy:iy/imageMass}
+  }
+}
+
+const playerCache = new WeakMap<PoseFrameRow[], PoseFrameRow[]>()
+const fitted = new WeakMap<PoseFrameRow[], number>()
+export const playerCameraFit = (frames: PoseFrameRow[]) => fitted.get(frames)
+
+// A whole torso can leave its neighbourhood and return within the Gaussian
+// window (§0.10.15). Ignore such samples in the filter, never in frame lookup.
+function downweightExcursions(frames: PoseFrameRow[], conf: Array<Map<string, number>>, sigma: number) {
+  const reach = 2.6 * sigma * Math.min(2, medianFrameStep(frames))
+  const centres = frames.map(row => {
+    const l = row.landmarks
+    if (!l.LEFT_SHOULDER || !l.RIGHT_SHOULDER || !l.LEFT_HIP || !l.RIGHT_HIP) return null
+    const sx = (l.LEFT_SHOULDER.x + l.RIGHT_SHOULDER.x) / 2
+    const sy = (l.LEFT_SHOULDER.y + l.RIGHT_SHOULDER.y) / 2
+    const hx = (l.LEFT_HIP.x + l.RIGHT_HIP.x) / 2
+    const hy = (l.LEFT_HIP.y + l.RIGHT_HIP.y) / 2
+    return {sx,sy,hx,hy,span:Math.hypot(sx-hx,sy-hy)}
+  })
+  for (let i = 1; i+1 < frames.length; ++i) {
+    const p = centres[i]
+    if (!p) continue
+    for (let d = 1; i >= d && i+d < frames.length; ++d) {
+      if (Math.max(frames[i]!.frame-frames[i-d]!.frame,frames[i+d]!.frame-frames[i]!.frame) > reach) break
+      const a = centres[i-d], b = centres[i+d]
+      if (!a || !b) continue
+      const span = Math.max(a.span,b.span)
+      if (span <= 0 || Math.hypot(a.hx-b.hx,a.hy-b.hy) > span * 0.5) continue
+      if ([a,b].every(q=>Math.hypot(p.hx-q.hx,p.hy-q.hy) > span &&
+        Math.hypot(p.sx-q.sx,p.sy-q.sy) > span)) {
+        for (const name of conf[i]!.keys()) conf[i]!.set(name,0)
+        break
+      }
+    }
+  }
+}
+
+export function refinePoseFrames(frames: PoseFrameRow[], yourShot = false): PoseFrameRow[] {
   if (frames.length < 3) return frames
-  const hit = cache.get(frames)
+  const memo = yourShot ? playerCache : cache
+  const hit = memo.get(frames)
   if (hit) return hit
   let out = frames
   try {
     const sorted = [...frames].sort((a, b) => a.frame - b.frame)
-    const conf = buildConfidence(sorted)
     const worldRows = sorted.filter((r) => r.world && Object.keys(r.world).length >= 8).length
     const imageOnly = worldRows < sorted.length * 0.5
-    out = smoothTracks(sorted, conf, imageOnly ? SMOOTH_SIGMA_STEPS_IMAGE_ONLY : SMOOTH_SIGMA_STEPS)
+    const source = yourShot && imageOnly ? sorted.map(r => ({...r, world:null})) : sorted
+    const conf = buildConfidence(source)
+    if (yourShot) downweightExcursions(source, conf, imageOnly ? SMOOTH_SIGMA_STEPS_IMAGE_ONLY : SMOOTH_SIGMA_STEPS)
+    out = smoothTracks(source, conf, imageOnly ? SMOOTH_SIGMA_STEPS_IMAGE_ONLY : SMOOTH_SIGMA_STEPS)
     out = fillLostLimbJoints(out)
-    const aspect = estimateImageAspect(out)
-    if (aspect != null) out = refineLimbDirections(out, aspect)
+    const paired = yourShot && !imageOnly ? pairedOffsets(source,conf) : undefined
+    const aspect = estimateImageAspect(out, paired)
+    if (aspect != null) {
+      out = refineLimbDirections(out, aspect, paired)
+      if (yourShot) fitted.set(out,aspect)
+    }
     const withWorld = out.filter((r) => r.world && Object.keys(r.world).length >= 8).length
     if (withWorld < out.length * 0.5) {
       const calib = estimateImageCalib(out)
@@ -457,7 +544,7 @@ export function refinePoseFrames(frames: PoseFrameRow[]): PoseFrameRow[] {
   } catch {
     out = frames
   }
-  cache.set(frames, out)
+  memo.set(frames, out)
   return out
 }
 

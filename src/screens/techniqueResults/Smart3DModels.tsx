@@ -26,8 +26,10 @@ import {
 } from './smart3dBones'
 import { formatBiomechQa, measureBiomech } from './smart3dBiomechMetrics'
 import { applyIkRetarget, sampleStickFromBones } from './smart3dIk'
-import { refinePoseFrames } from './smart3dPoseRefine'
+import { refinePoseFrames, playerCameraFit } from './smart3dPoseRefine'
 import { bodyYawFromStick, meanAngle } from './smart3dFacing'
+import { measurePlayerSoles, openingHeading, playerNeighbours, playerStance, preservePlayerTurn } from './smart3dYourShot'
+import { buildRacketAimTrack, racketDirInAlignedSpace } from './smart3dRacketAim'
 import { applyRacketGrip } from './smart3dGrip'
 import { Smart3DDebugStick } from './smart3dDebugStick'
 import {
@@ -169,6 +171,8 @@ function swingDurationSeconds(
 
 function Figure({
   gltf,
+  yourShot = false,
+  playerHomeYaw = Math.PI,
   x,
   ghost,
   silver,
@@ -191,6 +195,8 @@ function Figure({
   onJointStatus,
 }: {
   gltf: RigGltf
+  yourShot?: boolean
+  playerHomeYaw?: number
   x: number
   ghost: boolean
   /** Cool silver look for Ideal Form until a dedicated silver GLB ships. */
@@ -212,7 +218,9 @@ function Figure({
   onJointStatus: (status: JointStatus) => void
 }) {
   /** Clip-level cleanup: confidence-weighted smoothing + image-guided arm directions. */
-  const poseFrames = useMemo(() => (rawPoseFrames?.length ? refinePoseFrames(rawPoseFrames) : rawPoseFrames), [rawPoseFrames])
+  const poseFrames = useMemo(() => (rawPoseFrames?.length ? refinePoseFrames(rawPoseFrames, yourShot) : rawPoseFrames), [rawPoseFrames, yourShot])
+  const aspectFit = yourShot && poseFrames ? playerCameraFit(poseFrames) : undefined
+  const playerGravity = aspectFit != null
   const prepared = useMemo(() => {
     // Skinned meshes need SkeletonUtils.clone so each figure gets its own skeleton.
     const root = cloneSkinned(gltf.scene)
@@ -244,7 +252,24 @@ function Figure({
           material.transparent = true
           material.opacity = 0.55
           material.depthWrite = false
-        } else if (silver) {
+        }
+        // Navy V41 ships fully metallic and fully rough, with no environment map.
+        // On this stage that reads as a black silhouette. Light the baked kit instead.
+        if (!silver) {
+          const std = material as THREE.MeshStandardMaterial
+          if (std.map && std.name === 'AXEVO_Baked') {
+            std.color = new THREE.Color(1, 1, 1)
+            std.metalness = 0.08
+            std.roughness = 0.7
+            std.metalnessMap = null
+            std.roughnessMap = null
+            std.emissiveMap = null
+            std.emissive = new THREE.Color(0, 0, 0)
+            std.emissiveIntensity = 0
+            std.needsUpdate = true
+          }
+        }
+        if (!ghost && silver) {
           const std = material as THREE.MeshStandardMaterial
           // Baked-emissive skins (AXEVO Odin) already carry their final look; tinting the
           // black base colour would wash them out under scene lights.
@@ -279,6 +304,7 @@ function Figure({
       if (__DEV__) console.log(`[smart3d] racket grip hand=${grip.hand} curl=${grip.scale.toFixed(2)}`)
     }
     const calib = measureRigCalibration(bonesByName)
+    const plant = yourShot ? measurePlayerSoles(skinnedMeshes, calib) : null
     if (__DEV__) {
       const driven = ['LeftUpperArm', 'LeftLowerArm', 'RightUpperArm', 'RightLowerArm', 'LeftUpperLeg', 'RightUpperLeg']
       const hit = driven.filter((n) => bonesByName.has(n)).length
@@ -287,8 +313,8 @@ function Figure({
           `hipH=${calib.hipHeight.toFixed(3)} thigh=${calib.thighLen.toFixed(3)}`
       )
     }
-    return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib, baseScale, basePos }
-  }, [gltf, ghost, silver])
+    return { root, bonesByName, bind, bindPos, restDirs, skinnedMeshes, calib, baseScale, basePos, plant }
+  }, [gltf, ghost, silver, yourShot])
   /** One scale for the swing so crouch/depth doesn't re-inflate the stick. */
   const clipAlignScale = useMemo(() => {
     if (!poseFrames?.length) return null
@@ -298,17 +324,17 @@ function Figure({
   const clipLeanWeight = useMemo(() => (poseFrames?.length ? estimateClipLeanWeight(poseFrames) : 0), [poseFrames])
   /** Which way the player faces in the image — lets side-on clips follow the image's front/back limb angles. */
   const clipFacing = useMemo(() => (poseFrames?.length ? estimateClipFacing(poseFrames) : 0), [poseFrames])
-  /** Aligned stick per tracked frame (alignment is the costly step; playback revisits frames). */
-  const alignCache = useMemo(
-    () => new Map<number, AlignedPose | null>(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [poseFrames, prepared.calib, clipAlignScale, clipLeanWeight, clipFacing]
-  )
   /** Stroke window for lateral root travel (stance ref at start). */
   const strokeWindow = useMemo(() => {
     if (!poseFrames?.length) return null
-    return resolveStrokeWindow(poseFrames, impactFrame ?? null, fps ?? null, racketSide, strokeOverride)
-  }, [poseFrames, impactFrame, fps, racketSide, strokeOverride])
+    return resolveStrokeWindow(yourShot && rawPoseFrames ? rawPoseFrames : poseFrames, impactFrame, fps, racketSide, strokeOverride)
+  }, [yourShot, rawPoseFrames, poseFrames, impactFrame, fps, racketSide, strokeOverride])
+  const sampleWindow = yourShot ? strokeWindow : strokeOverride
+  const neighbours = useMemo(() => yourShot && poseFrames ? playerNeighbours(poseFrames) : null, [yourShot, poseFrames])
+  const racketTrack = useMemo(
+    () => (yourShot && poseFrames?.length ? buildRacketAimTrack(poseFrames, racketSide) : null),
+    [yourShot, poseFrames, racketSide]
+  )
   /** Image-normalized ankle/hip X at stroke start — zero travel baseline. */
   const rootRefX = useMemo(
     () => strokeRootRef(poseFrames, strokeWindow),
@@ -319,11 +345,12 @@ function Figure({
    * figure's yaw so every figure starts the swing facing the screen (same direction for
    * Your Shot and Ideal Form); the swing's own turn still plays on top of that.
    */
-  const startFaceYaw = useMemo(() => {
-    if (!poseFrames?.length) return 0
+  const {startFaceYaw, opening} = useMemo(() => {
+    if (!poseFrames?.length) return {startFaceYaw: 0, opening: null}
     const yaws: number[] = []
+    const samples: PoseFrameRow[] = []
     for (const t of [0, 0.03, 0.06, 0.09]) {
-      const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
+      const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, sampleWindow)
       if (!pair) continue
       let a = alignPoseFrameHybrid(pair.a, {
         figureH: FIGURE_H,
@@ -332,14 +359,27 @@ function Figure({
         lockedScale: clipAlignScale ?? undefined,
         leanWeight: clipLeanWeight,
         facingSign: clipFacing,
+        playerGravity,
       })
       if (!a) continue
+      samples.push(pair.a)
       a = flipAlignedPoseY180(a)
       const y = bodyYawFromStick(a, prepared.calib)
       if (y != null && Number.isFinite(y)) yaws.push(y)
     }
-    return yaws.length ? meanAngle(yaws) : 0
-  }, [poseFrames, impactFrame, fps, racketSide, strokeOverride, prepared.calib, clipAlignScale, clipLeanWeight, clipFacing])
+    return {startFaceYaw: yaws.length ? meanAngle(yaws) : 0,
+      opening: playerGravity ? openingHeading(samples) : null}
+  }, [poseFrames, impactFrame, fps, racketSide, sampleWindow, prepared.calib, clipAlignScale, clipLeanWeight, clipFacing, playerGravity])
+  const stance = useMemo(() => yourShot && poseFrames && strokeWindow && clipAlignScale &&
+      (opening != null || poseFrames[0]?.image_calib)
+    ? playerStance(poseFrames, strokeWindow, prepared.calib, clipAlignScale, opening ?? Math.PI - playerHomeYaw,
+        clipLeanWeight, startFaceYaw)
+    : null, [yourShot, poseFrames, strokeWindow, prepared.calib, clipAlignScale, opening, playerHomeYaw, clipLeanWeight, startFaceYaw])
+  /** Aligned stick per tracked frame (alignment is the costly step; playback revisits frames). */
+  const alignCache = useMemo(
+    () => new Map<number, AlignedPose | null>(),
+    [poseFrames, prepared.calib, clipAlignScale, clipLeanWeight, clipFacing, startFaceYaw, opening, playerGravity, playerHomeYaw, stance, racketTrack]
+  )
   const livePoseAvailable = useRef(false)
   const marker = useRef<THREE.Group>(null)
   const scratch = useMemo(() => ({world:new THREE.Vector3(), eye:new THREE.Vector3(), point:new THREE.Vector3(), surface:new THREE.Vector3()}), [])
@@ -388,7 +428,7 @@ function Figure({
     view.current.kick?.()
   }, [boneTrack, poseFrames, view, prepared])
 
-  const softenBones = (delta: number, sampleT: number) => {
+  const softenBones = (delta: number, sampleT: number, armPace = 0) => {
     // Big scrub jumps snap; small Play steps ease like the sample mixer scrubbing a clip.
     const jumped = Math.abs(sampleT - lastSampleT.current) > 0.07
     lastSampleT.current = sampleT
@@ -399,7 +439,7 @@ function Figure({
     const lockFoot = /Toe/
     for (const [name, bone] of prepared.bonesByName) {
       if (lockFoot.test(name)) continue
-      const rate = armBone.test(name) ? 40 : 48
+      const rate = armBone.test(name) ? 40 * (1 + armPace) : 48
       const alpha = jumped ? 1 : 1 - Math.exp(-step * rate)
       let slot = smoothPose.current.get(name)
       if (!slot) {
@@ -436,12 +476,25 @@ function Figure({
     // Align into hip space (+Z forward), then Ry(180) into GLB bind (−Z forward).
     // Without the flip, stick + mesh share FACE_CAM but start 180° apart → opposite legs.
     let aligned: AlignedPose | null = null
+    let armPace = 0
     if (poseFrames?.length) {
-      const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, strokeOverride)
+      const pair = poseFramePairAtSwingT(poseFrames, impactFrame, fps, t, racketSide, sampleWindow)
       if (pair) {
         const alignRow = (row: PoseFrameRow): AlignedPose | null => {
           const hit = alignCache.get(row.frame)
           if (hit !== undefined) return hit
+          const gap = neighbours?.gaps.get(row.frame)
+          if (gap) {
+            const [lo,hi] = gap
+            const a = alignRow(lo), b = alignRow(hi)
+            if (a && b) {
+              const bridged = lerpAlignedPose(a,b,(row.frame-lo.frame)/(hi.frame-lo.frame))
+              if (alignCache.size > 400) alignCache.clear()
+              alignCache.set(row.frame, bridged)
+              return bridged
+            }
+          }
+          if (neighbours && !neighbours.trackedTorso(row)) return null
           const v = alignPoseFrameHybrid(row, {
             figureH: FIGURE_H,
             calib,
@@ -449,7 +502,25 @@ function Figure({
             lockedScale: clipAlignScale ?? undefined,
             leanWeight: clipLeanWeight,
             facingSign: clipFacing,
+            playerGravity,
+            playerHomeYaw: yourShot ? playerHomeYaw : undefined,
           })
+          const aspect = aspectFit ?? (yourShot ? row.image_calib?.aspect : undefined)
+          if (v && aspect != null) preservePlayerTurn(v, row, opening, startFaceYaw, clipLeanWeight, aspect, playerHomeYaw)
+          if (v) stance?.(v, row)
+          if (v && racketTrack) {
+            const sample = racketTrack.get(row.frame)
+            if (sample) {
+              const dir = racketDirInAlignedSpace(row, sample, {
+                opening,
+                startFaceYaw,
+                leanWeight: clipLeanWeight,
+                homeYaw: playerHomeYaw,
+                aspect: aspect ?? null,
+              })
+              if (dir) v.racketDir = dir
+            }
+          }
           if (alignCache.size > 400) alignCache.clear()
           alignCache.set(row.frame, v)
           return v
@@ -479,14 +550,16 @@ function Figure({
             pair.alpha
           )
         } else aligned = a ?? b
-        // Floor-axis L/R travel from raw image ankle/hip X (before Y180 so FACE_CAM
-        // maps image-right to screen-right). Sole Y plant stays; only additive X.
+        // Pre-flip image X points left. The silver rig's front preset has
+        // net group yaw 2π; account for the subsequent bind rotation once.
         if (aligned && rootRefX != null) {
           const rootX = lerpRootTravelMeters(pair.a, pair.b, pair.alpha, rootRefX, FIGURE_H)
           if (Math.abs(rootX) > 1e-5) {
             const joints = new Map<string, THREE.Vector3>()
             for (const [name, p] of aligned.joints) {
-              joints.set(name, p.clone().add(new THREE.Vector3(rootX, 0, 0)))
+              const point = p.clone()
+              point.x += yourShot && Math.cos(playerHomeYaw) < 0 ? -rootX : rootX
+              joints.set(name, point)
             }
             aligned = { ...aligned, joints }
           }
@@ -531,6 +604,13 @@ function Figure({
             }
             const step = n ? move / n : 0
             const pace = Math.min(1, Math.max(0, (step - 0.004) / 0.03))
+            // On reliable world clips, reduce arm lag only while the striking
+            // wrist moves quickly. The stick already filtered single-row noise.
+            if (playerGravity) {
+              const name = racketSide + '_WRIST'
+              const a = prevStick.joints.get(name), b = aligned.joints.get(name)
+              if (a && b) armPace = THREE.MathUtils.smoothstep(a.distanceTo(b), 0.004, 0.034)
+            }
             aligned = lerpAlignedPose(prevStick, aligned, 0.5 + 0.46 * pace)
           }
           smoothStick.current = aligned
@@ -567,10 +647,15 @@ function Figure({
           aligned,
           calib,
           prepared.bindPos,
-          g
+          g,
+          yourShot,
+          stance && prepared.plant ? () => prepared.plant!.heights(prepared.root) : undefined,
+          racketSide
         )
         livePoseAvailable.current = aimed > 0
-        softenBones(delta, t)
+        if (yourShot && aimed === 0) throw new Error('No driven bones')
+        softenBones(delta, t, armPace)
+        prepared.plant?.plant(prepared.root)
         // Tether overlay to the character after smoothing (not raw MP positions).
         if (showDebugStick) {
           g.updateWorldMatrix(true, true)
@@ -607,6 +692,7 @@ function Figure({
     }
 
     if (boneTrack && sample) {
+      if (yourShot) prepared.root.position.copy(prepared.basePos)
       resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
       aimed = applyLandmarkPose(prepared.bonesByName, prepared.restDirs, prepared.bind, sample)
       livePoseAvailable.current = aimed > 0
@@ -633,6 +719,7 @@ function Figure({
       console.log('[smart3d] no stick/boneTrack — torso yaw only (T/A-pose limbs)')
     }
     const pose = track ? sampleTrack(track, t) : REST_ROOT
+    if (yourShot) prepared.root.position.copy(prepared.basePos)
     resetBones(prepared.bonesByName, prepared.bind, prepared.bindPos)
     g.rotation.set(0, FACE_CAM + view.current.shown + pose.yaw, pose.tilt)
     g.position.set(x, -pose.drop * FIGURE_H, 0)
@@ -1130,6 +1217,8 @@ export function Smart3DModels({
                 <group visible={!loading}>
                 <Figure
                   gltf={playerGltf}
+                  yourShot
+                  playerHomeYaw={homeYaw}
                   inspectBone={inspection?.role === 'player' ? inspection.bone : undefined}
                   onJointStatus={setJointStatus}
                   x={playerX}

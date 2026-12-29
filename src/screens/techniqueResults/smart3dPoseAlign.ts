@@ -45,6 +45,8 @@ export type AlignedPose = {
    * legs swung forward instead; this is the angle that puts gravity back on the Y axis.
    */
   leanPitch?: number
+  /** Your Shot: racket long-axis direction in this stick's space, when the box track has one. */
+  racketDir?: THREE.Vector3
 }
 
 const _right = new THREE.Vector3()
@@ -223,6 +225,9 @@ export type AlignOpts = {
    * estimateClipFacing). Needed to turn image x into "forward" for followImageSagittal.
    */
   facingSign?: number
+  /** Your Shot, only if the clip passes the camera fit in §5.1. */
+  playerGravity?: boolean
+  playerHomeYaw?: number
 }
 
 const FOOT_JOINTS = [
@@ -681,7 +686,7 @@ function kneeFwdAmount(pose: AlignedPose, basis: PoseBasis): number | null {
  * image direction — same idea as the world-chain path — so crouch depth and arm reach
  * come back instead of sitting in a flat, short-limbed silhouette.
  */
-function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedPose {
+function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts, row: PoseFrameRow): AlignedPose {
   const calib = options.calib ?? null
   if (!calib) return pose
   const figureH = options.figureH ?? 1.8
@@ -807,9 +812,23 @@ function enrichImageOnlyAligned(pose: AlignedPose, options: AlignOpts): AlignedP
     const sh0 = pose.joints.get(`${side}_SHOULDER`)
     const el0 = pose.joints.get(`${side}_ELBOW`)
     const wr0 = pose.joints.get(`${side}_WRIST`)
+    // On calibrated front/back image-only clips, take the visible offsets
+    // before hip alignment removes sideways lean from the entire arm.
+    const visible = (delta: THREE.Vector3, from: string, to: string) => {
+      const a = row.landmarks[side+'_'+from], b = row.landmarks[side+'_'+to]
+      const camera = row.image_calib
+      if (!camera || options.playerHomeYaw == null || !a || !b) return delta
+      const facing = -Math.cos(options.playerHomeYaw)
+      const trust = (1 - sideOnWeight(options.leanWeight)) * Math.abs(facing) *
+        THREE.MathUtils.smoothstep(Math.min(a.visibility ?? 1,b.visibility ?? 1),0.35,0.8)
+      const scale = 2 * pose.scale
+      const x = (a.x-b.x) * scale * camera.aspect * Math.sign(facing)
+      const y = (a.y-b.y) * scale
+      return delta.lerp(new THREE.Vector3(x,y,delta.z),trust)
+    }
     if (sh && elbow && sh0 && el0) {
-      elbow.copy(sh).add(liftBone(el0.clone().sub(sh0), upperLen))
-      if (wrist && wr0) wrist.copy(elbow).add(liftBone(wr0.clone().sub(el0), foreLen))
+      elbow.copy(sh).add(liftBone(visible(el0.clone().sub(sh0),'SHOULDER','ELBOW'), upperLen))
+      if (wrist && wr0) wrist.copy(elbow).add(liftBone(visible(wr0.clone().sub(el0),'ELBOW','WRIST'), foreLen))
     }
   }
 
@@ -869,7 +888,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   if (!image) return null
   const world = alignPoseFrame(row, { ...options, preferImage: false })
   if (!world?.fromWorld) return finalizeAligned(
-    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options),
+    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options, row),
     row,
     options
   )
@@ -883,6 +902,17 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
   // when transferring, then re-check against image knees.
   const imgKneeFwd = kneeFwdAmount(image, imgBasis)
 
+  // Hip-space projection removes trunk pitch even from the limbs. Restore the
+  // part that applyGravityLean will not restore on front/back clips. The spine
+  // keeps the original lean gate. This rotation changes no segment length.
+  const pitch = options.playerGravity
+    ? THREE.MathUtils.clamp(world.leanPitch ?? 0, -MAX_LEAN_RAD, MAX_LEAN_RAD) * (1 - (options.leanWeight ?? 0))
+    : 0
+  const limbOffset = (from: THREE.Vector3, to: THREE.Vector3) => {
+    const off = mapOffsetBetweenBases(tmp.copy(to).sub(from), wrBasis, imgBasis, new THREE.Vector3(), true)
+    return pitch ? off.applyAxisAngle(imgBasis.right, pitch) : off
+  }
+
   const legSet = new Set<string>(WORLD_LEG_JOINTS)
   const armSet = new Set<string>(WORLD_ARM_JOINTS)
   const joints = new Map<string, THREE.Vector3>()
@@ -893,6 +923,12 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
 
   const tmp = new THREE.Vector3()
   const tmp2 = new THREE.Vector3()
+
+  // Normalized image coordinates and hip-centred metres do not share units.
+  // Express shoulder depth in the same scale as the shoulder line's image span.
+  const shoulderSpan = (p: AlignedPose) =>
+    p.joints.get('LEFT_SHOULDER')!.distanceTo(p.joints.get('RIGHT_SHOULDER')!)
+  const shoulderScale = options.playerGravity ? shoulderSpan(image) / Math.max(1e-6, shoulderSpan(world)) : 1
 
   /**
    * Kitchen-sink limb fuse (V4 legs / V5 arms):
@@ -923,7 +959,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
       imgOff.dot(imgBasis.up) * (1 - upFromWorld) + mapOff.dot(imgBasis.up) * upFromWorld
     let lz =
       imgOff.dot(imgBasis.fwd) * (1 - depthFromWorld) +
-      mapOff.dot(imgBasis.fwd) * depthFromWorld
+      mapOff.dot(imgBasis.fwd) * depthFromWorld * (name.endsWith('_SHOULDER') ? shoulderScale : 1)
     const priorZ = depthPriorZ(row, name)
     if (priorZ != null) {
       lz += priorZ * priorWeight
@@ -949,7 +985,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     if (fuseLimbJoint(name, DEPTH_FROM_WORLD, UP_FROM_WORLD, 0.12)) legsTaken++
   }
   if (legsTaken < 2) return finalizeAligned(
-    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options),
+    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options, row),
     row,
     options
   )
@@ -960,7 +996,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     const wFrom = world.joints.get(fromName)
     const wTo = world.joints.get(toName)
     if (!base || !wFrom || !wTo) return null
-    const off = mapOffsetBetweenBases(tmp.copy(wTo).sub(wFrom), wrBasis, imgBasis, new THREE.Vector3(), true)
+    const off = limbOffset(wFrom, wTo)
     const len = off.length()
     let k = 1
     if (rigLen && rigLen > 1e-4 && len > 1e-5) k = rigLen / len
@@ -979,7 +1015,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     chainWorld(`${side}_ANKLE`, `${side}_FOOT_INDEX`, undefined, kFoot)
   }
   if (legsTaken < 6) return finalizeAligned(
-    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options),
+    enrichImageOnlyAligned(applyGravityLean(image, image.leanPitch, options), options, row),
     row,
     options
   )
@@ -1004,13 +1040,13 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     if (!sh || !wS || !wE) continue
     const elbow = sh
       .clone()
-      .add(mapOffsetBetweenBases(tmp.copy(wE).sub(wS), wrBasis, imgBasis, new THREE.Vector3(), true))
+      .add(limbOffset(wS, wE))
     joints.set(`${side}_ELBOW`, elbow)
     armsTaken++
     if (wW) {
       const wrist = elbow
         .clone()
-        .add(mapOffsetBetweenBases(tmp.copy(wW).sub(wE), wrBasis, imgBasis, new THREE.Vector3(), true))
+        .add(limbOffset(wE, wW))
       joints.set(`${side}_WRIST`, wrist)
       armsTaken++
     }
@@ -1038,7 +1074,7 @@ export function alignPoseFrameHybrid(row: PoseFrameRow, opts: AlignOpts | number
     }
   }
   // If world arms missing, fall back to image arms so we still have a stick.
-  if (armsTaken < 4) {
+  if (armsTaken < 4 || (options.playerGravity && armsTaken < WORLD_ARM_JOINTS.length)) {
     for (const name of WORLD_ARM_JOINTS) {
       if (joints.has(name)) continue
       const imgJ = image.joints.get(name)
@@ -1279,7 +1315,10 @@ export function flipAlignedPoseY180(pose: AlignedPose): AlignedPose {
   for (const [name, v] of pose.joints) {
     joints.set(name, new THREE.Vector3(-v.x, v.y, -v.z))
   }
-  return { ...pose, joints }
+  const racketDir = pose.racketDir
+    ? new THREE.Vector3(-pose.racketDir.x, pose.racketDir.y, -pose.racketDir.z)
+    : undefined
+  return { ...pose, joints, racketDir }
 }
 
 function dirOrNull(from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 | null {
@@ -1451,7 +1490,23 @@ export function lerpAlignedPose(a: AlignedPose, b: AlignedPose, k: number): Alig
     standHipHeight: a.standHipHeight + (b.standHipHeight - a.standHipHeight) * t,
     fromWorld: a.fromWorld && b.fromWorld,
     scale: a.scale + (b.scale - a.scale) * t,
+    racketDir: blendAlignedRacketDir(a.racketDir, b.racketDir, t),
   }
+}
+
+function blendAlignedRacketDir(
+  a: THREE.Vector3 | undefined,
+  b: THREE.Vector3 | undefined,
+  t: number
+): THREE.Vector3 | undefined {
+  if (a && b) {
+    const mixed = a.clone().lerp(b, t)
+    if (mixed.lengthSq() < 1e-8) return a.clone()
+    return mixed.normalize()
+  }
+  if (a) return a.clone()
+  if (b) return b.clone()
+  return undefined
 }
 
 /**
@@ -1516,6 +1571,7 @@ export function hermiteAlignedPose(
     standHipHeight: mix(p1.standHipHeight, p2.standHipHeight),
     fromWorld: p1.fromWorld && p2.fromWorld,
     scale: mix(p1.scale, p2.scale),
+    racketDir: blendAlignedRacketDir(p1.racketDir, p2.racketDir, u),
   }
 }
 
