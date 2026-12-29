@@ -31,9 +31,11 @@ const TAB_ORDER: (keyof MainTabParamList)[] = [
 
 type Props = {
   activeTab?: keyof MainTabParamList;
+  /** Lets a screen hold a tab switch, e.g. to confirm leaving. Call `proceed` to continue. */
+  onBeforeLeave?: (proceed: () => void) => void;
 };
 
-export function MainTabBarChrome({ activeTab }: Props) {
+export function MainTabBarChrome({ activeTab, onBeforeLeave }: Props) {
   const { t } = useTranslation();
   const { theme } = useContext(ThemeContext);
   const insets = useSafeAreaInsets();
@@ -100,7 +102,7 @@ export function MainTabBarChrome({ activeTab }: Props) {
     [tabBarBottomPad, tabBarHeight, tabMetrics.labelFontSize, theme.mediumFont]
   );
 
-  const goToTab = useCallback(
+  const navigateToTab = useCallback(
     (screen: keyof MainTabParamList) => {
       if (screen === "Assistant") {
         if (open) closeAssistant();
@@ -130,6 +132,17 @@ export function MainTabBarChrome({ activeTab }: Props) {
       }
     },
     [navigation, open, openAssistant, closeAssistant]
+  );
+
+  const goToTab = useCallback(
+    (screen: keyof MainTabParamList) => {
+      if (onBeforeLeave && screen !== "Assistant") {
+        onBeforeLeave(() => navigateToTab(screen));
+        return;
+      }
+      navigateToTab(screen);
+    },
+    [navigateToTab, onBeforeLeave]
   );
 
   const tabLabels: Record<keyof MainTabParamList, string> = {

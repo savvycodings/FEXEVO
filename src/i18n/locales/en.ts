@@ -880,6 +880,8 @@ export const en = {
     title: "Notifications",
     empty: "No notifications yet.",
     readSuffix: " · Read",
+    coachReviewed: "Your coach reviewed your video",
+    coachUploaded: "Your coach uploaded a new video",
   },
   invite: {
     searchFriends: "Search friends",

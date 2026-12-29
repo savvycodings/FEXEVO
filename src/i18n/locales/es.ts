@@ -880,6 +880,8 @@ export const es = {
     title: "Notificaciones",
     empty: "Aún no hay notificaciones.",
     readSuffix: " · Leído",
+    coachReviewed: "Tu entrenador revisó tu video",
+    coachUploaded: "Tu entrenador subió un video nuevo",
   },
   invite: {
     searchFriends: "Buscar amigos",

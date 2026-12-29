@@ -40,6 +40,12 @@ import {
   type ShotsSort,
 } from './activities/shots/shotsFilter'
 import { ProfileHeroScoreBlock } from '../components/ProfileHeroScoreBlock'
+import {
+  COACH_CAL_OWN,
+  COACH_CAL_PENDING,
+  COACH_CAL_REVIEWED,
+  CoachCalendar,
+} from './activities/CoachCalendar'
 import { UI } from '../components/ui'
 import { LocalSvgAsset } from '../components/LocalSvgAsset'
 import { useTranslation } from 'react-i18next'
@@ -380,7 +386,7 @@ export type ActivitiesCalendarFlowProps = {
    * `pill` = dark pill banner above the card (coach Activities).
    * `card` = month nav and grid in one bordered card, activity as dots (You tab).
    */
-  monthNavStyle?: 'pill' | 'inline' | 'card'
+  monthNavStyle?: 'pill' | 'inline' | 'card' | 'coach'
   /** Inserted between hero and section title (You tab: AI Insight). */
   aboveActivitiesTitle?: ReactNode
   /** Shows a "View All" link beside the section title. */
@@ -506,6 +512,22 @@ export function ActivitiesCalendarFlow({
     }
     return m
   }, [coachInbox, coachSubmissions])
+
+  const coachDotsFor = useCallback(
+    (key: string) => {
+      const subs = submissionsByDate.get(key) ?? []
+      const isReviewed = (s: CoachSubmission) => {
+        const status = String(s.status).toLowerCase()
+        return status === 'completed' || status === 'submitted'
+      }
+      const dots: string[] = []
+      if (subs.some(isReviewed)) dots.push(COACH_CAL_REVIEWED)
+      if (subs.some((s) => !isReviewed(s))) dots.push(COACH_CAL_PENDING)
+      if (datesWithActivity.has(key)) dots.push(COACH_CAL_OWN)
+      return dots
+    },
+    [datesWithActivity, submissionsByDate]
+  )
 
   const openCoachReview = useCallback(
     (reviewId: string) => {
@@ -901,6 +923,7 @@ export function ActivitiesCalendarFlow({
         <ProfileHeroScoreBlock
           horizontalPadding={HERO_HORIZONTAL_PAD}
           premiumLabelNudgeUp={4}
+          premiumCoachShield={monthNavStyle === 'coach'}
           {...(layout === 'calendar'
             ? {
                 marginTop: 22,
@@ -917,10 +940,24 @@ export function ActivitiesCalendarFlow({
       {aboveActivitiesTitle}
 
       <View style={styles.sectionTitleRow}>
-        <Text allowFontScaling={false} style={[styles.sectionTitle, onViewAll && styles.sectionTitleInRow]}>
+        <Text
+          allowFontScaling={false}
+          style={[
+            styles.sectionTitle,
+            onViewAll && styles.sectionTitleInRow,
+            monthNavStyle === 'coach' && styles.sectionTitleCoach,
+          ]}
+        >
           {resolvedSectionTitle}
         </Text>
-        {onViewAll ? (
+        {monthNavStyle === 'coach' ? (
+          <View style={styles.viewAll}>
+            <Text allowFontScaling={false} style={[styles.viewAllText, styles.viewAllCoach]}>
+              {t('common.viewAll')}
+            </Text>
+            <Ionicons name="chevron-forward" size={13} color={COACH_CAL_REVIEWED} />
+          </View>
+        ) : onViewAll ? (
           <TouchableOpacity onPress={onViewAll} hitSlop={10} style={styles.viewAll} accessibilityRole="link">
             <Text allowFontScaling={false} style={styles.viewAllText}>
               {t('common.viewAll')}
@@ -934,6 +971,20 @@ export function ActivitiesCalendarFlow({
         <Text allowFontScaling={false} style={styles.errorText}>
           {error}
         </Text>
+      ) : monthNavStyle === 'coach' ? (
+        <CoachCalendar
+          monthLabel={formatMonthYear(viewMonth)}
+          cells={calendarCells}
+          loading={loading}
+          dateKey={localDateKey}
+          dotsFor={coachDotsFor}
+          highlightKey={selectedKey}
+          todayKey={todayKey}
+          onPrev={goPrevMonth}
+          onNext={goNextMonth}
+          onPressDay={onPressDay}
+          fonts={theme}
+        />
       ) : monthNavStyle === 'card' ? (
         <View style={styles.calCardFramed}>
           <View style={styles.calCardHeader}>
@@ -1072,7 +1123,7 @@ export function ActivitiesScreen() {
   return (
     <ActivitiesCalendarFlow
       layout={viewerIsCoach ? 'calendar' : 'shots'}
-      monthNavStyle="pill"
+      monthNavStyle="coach"
       openAnalysisId={openAnalysisId}
       onOpenAnalysisConsumed={() => setLatchedOpenAnalysisId(undefined)}
       coachInbox={viewerIsCoach}
@@ -1105,6 +1156,8 @@ function getStyles(theme: any, _winW: number) {
       justifyContent: 'space-between',
     },
     sectionTitleInRow: { fontSize: 20 },
+    sectionTitleCoach: { fontFamily: theme.regularFont, fontSize: 22, color: '#FFFFFF' },
+    viewAllCoach: { color: COACH_CAL_REVIEWED, fontSize: 12 },
     viewAll: {
       flexDirection: 'row',
       alignItems: 'center',

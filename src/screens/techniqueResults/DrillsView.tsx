@@ -53,13 +53,13 @@ export function DrillsView({
   onSmart3d,
   onClose,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const insets = useSafeAreaInsets()
   // Railway media packs only — same content as Suggested Drills (no fake Recovery & Balance).
   const mediaDrills = useMemo(
-    () => drillsFromMediaPacks(shotLabel, strokePreset),
-    [shotLabel, strokePreset],
+    () => drillsFromMediaPacks(shotLabel, strokePreset, i18n.language),
+    [shotLabel, strokePreset, i18n.language],
   )
   const drills = useMemo(
     () => ({ status: 'ready' as const, drills: mediaDrills }),

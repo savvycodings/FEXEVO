@@ -26,10 +26,11 @@ import { UI } from '../components/ui'
 import { EntranceView, usePageFocusKey } from '../components/PageEntrance'
 import { useTranslation } from 'react-i18next'
 import { profileImageSource } from '../lib/defaultProfilePicture'
-import { fetchPendingCoachReviewIdForStudent } from '../lib/coachStudentPendingReview'
+import { fetchCoachStudentSummary } from '../lib/coachStudentPendingReview'
 import { fetchStudentUploadsForCoach, type StudentUploadRow } from '../lib/coachStudentUploadsApi'
 import { getMainStackNavigation } from '../lib/mainStackNavigation'
 import { displayTrainShotTitle } from '../lib/trainShotDisplay'
+import { DifficultyBar } from '../components/DifficultyBar'
 import { DOMAIN } from '../../constants'
 
 const BG = '#030A17'
@@ -63,6 +64,8 @@ type ScheduleDay = {
 type UploadItem = {
   id: string
   reviewId: string | null
+  playlistVideoId?: string | null
+  difficulty?: number | null
   techniqueAnalysisId: string | null
   videoPath: string
   title: string
@@ -88,6 +91,8 @@ function mapUploadRow(row: {
   id: string
   kind: string
   reviewId: string | null
+  playlistVideoId?: string | null
+  difficulty?: number | null
   techniqueAnalysisId?: string | null
   videoPath: string
   title: string
@@ -113,6 +118,8 @@ function mapUploadRow(row: {
   return {
     id: row.id,
     reviewId: row.reviewId,
+    playlistVideoId: row.playlistVideoId ?? null,
+    difficulty: row.difficulty ?? null,
     techniqueAnalysisId: row.techniqueAnalysisId ?? null,
     videoPath: row.videoPath,
     title: displayTrainShotTitle({ strokeLabel: row.title, strokeName: row.title }),
@@ -122,31 +129,6 @@ function mapUploadRow(row: {
     comments,
     commentTone,
     status,
-  }
-}
-
-/** Temporary: show the coach-sent video as if the student uploaded it, so the scored tile can be designed. */
-const PREVIEW_STUDENT_UPLOAD_TILES = true
-
-function previewStudentUploadTile(
-  row: StudentUploadRow,
-  variant: 'current-higher' | 'last-higher'
-): UploadItem {
-  const currentHigher = variant === 'current-higher'
-  return {
-    id: `preview-${variant}-${row.id}`,
-    reviewId: null,
-    techniqueAnalysisId: row.techniqueAnalysisId ?? null,
-    videoPath: row.videoPath,
-    title: displayTrainShotTitle({
-      strokeLabel: currentHigher ? row.title : 'Overhead Volley',
-      strokeName: currentHigher ? row.title : 'Overhead Volley',
-    }),
-    score: currentHigher ? 92 : 36,
-    lastScore: currentHigher ? 78 : 70,
-    comments: currentHigher ? 16 : 2,
-    commentTone: currentHigher ? 'both' : 'good',
-    status: currentHigher ? 'both' : 'good',
   }
 }
 
@@ -342,7 +324,11 @@ function UploadCard({
             </View>
           ) : null}
         </View>
-        {coachSent ? null : (
+        {coachSent && item.difficulty != null ? (
+          <View style={styles.uploadScoreSection}>
+            <DifficultyBar value={item.difficulty} label={t('playlist.difficulty')} />
+          </View>
+        ) : coachSent ? null : (
           <View style={styles.uploadScoreSection}>
             <View style={styles.uploadScoreBarRow}>
               {hasScore ? (
@@ -389,13 +375,16 @@ export function StudentProfileScreen() {
     peerUserId,
     peerName,
     peerLocation,
-    actualScore,
-    lastScore,
+    actualScore: initialActualScore,
+    lastScore: initialLastScore,
     peerImageUri,
     pendingCoachReviewId: initialPendingCoachReviewId,
     showNewVideoBadge: _showNewVideoBadge,
     hasUnreadMessage,
   } = route.params
+
+  const [actualScore, setActualScore] = useState(initialActualScore)
+  const [lastScore, setLastScore] = useState(initialLastScore)
 
   const [pendingCoachReviewId, setPendingCoachReviewId] = useState<string | null>(
     typeof initialPendingCoachReviewId === 'string' && initialPendingCoachReviewId.trim().length > 0
@@ -405,18 +394,7 @@ export function StudentProfileScreen() {
   const [uploadRows, setUploadRows] = useState<StudentUploadRow[]>([])
   const [uploadsLoading, setUploadsLoading] = useState(true)
 
-  const uploads = useMemo(() => {
-    const mapped = uploadRows.map(mapUploadRow)
-    if (!PREVIEW_STUDENT_UPLOAD_TILES) return mapped
-    const coachVideos = uploadRows.filter((row) => row.kind === 'coach_sent')
-    if (coachVideos.length === 0) return mapped
-    const source = coachVideos[0]
-    return [
-      previewStudentUploadTile(source, 'current-higher'),
-      previewStudentUploadTile(source, 'last-higher'),
-      ...mapped.filter((item) => item.status !== 'coach'),
-    ]
-  }, [uploadRows])
+  const uploads = useMemo(() => uploadRows.map(mapUploadRow), [uploadRows])
   const weeklySchedule = useMemo(() => buildWeeklyScheduleFromUploads(uploadRows), [uploadRows])
 
   const loadUploads = useCallback(async () => {
@@ -432,8 +410,11 @@ export function StudentProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false
-      void fetchPendingCoachReviewIdForStudent(peerUserId).then((id) => {
-        if (!cancelled) setPendingCoachReviewId(id)
+      void fetchCoachStudentSummary(peerUserId).then((summary) => {
+        if (cancelled) return
+        setPendingCoachReviewId(summary.pendingCoachReviewId)
+        if (summary.actualScore != null) setActualScore(summary.actualScore)
+        if (summary.lastScore != null) setLastScore(summary.lastScore)
       })
       void loadUploads()
       return () => {
@@ -484,10 +465,6 @@ export function StudentProfileScreen() {
   const onOpenUpload = useCallback(
     (item: UploadItem) => {
       if (item.status !== 'coach') {
-        const analyzedFallback = uploadRows.find(
-          (row) => row.kind === 'student_upload' && !!row.techniqueAnalysisId
-        )
-        const fallback = !item.techniqueAnalysisId ? analyzedFallback : undefined
         navigation.navigate('CoachStudentUpload', {
           peerUserId,
           peerName,
@@ -498,15 +475,17 @@ export function StudentProfileScreen() {
           pendingCoachReviewId,
           showNewVideoBadge: !!pendingCoachReviewId,
           hasUnreadMessage: showUnreadMessage,
-          shotTitle: fallback
-            ? displayTrainShotTitle({
-                strokeLabel: fallback.title,
-                strokeName: fallback.title,
-              })
-            : item.title,
-          videoPath: fallback ? fallback.videoPath : item.videoPath,
-          analysisId: item.techniqueAnalysisId ?? fallback?.techniqueAnalysisId ?? null,
+          shotTitle: item.title,
+          videoPath: item.videoPath,
+          analysisId: item.techniqueAnalysisId,
+          reviewId: item.reviewId,
+          shotScore: item.score,
+          shotLastScore: item.lastScore ?? null,
         })
+        return
+      }
+      if (item.playlistVideoId) {
+        getMainStackNavigation(navigation)?.navigate('CoachPlaylistVideo', { videoId: item.playlistVideoId })
         return
       }
       if (!item.reviewId) return
@@ -517,7 +496,6 @@ export function StudentProfileScreen() {
     },
     [
       navigation,
-      uploadRows,
       peerUserId,
       peerName,
       peerLocation,
@@ -726,7 +704,7 @@ export function StudentProfileScreen() {
                 fonts={fonts}
                 t={t}
                 onPress={
-                  item.status !== 'coach' || item.reviewId ? () => onOpenUpload(item) : undefined
+                  item.status !== 'coach' || item.reviewId || item.playlistVideoId ? () => onOpenUpload(item) : undefined
                 }
               />
             ))

@@ -38,6 +38,8 @@ import { fetchPublicPlayerProfile } from '../lib/leaderboardPlayerApi'
 import { fetchPlayerProfileMedia } from '../lib/playerProfileMediaApi'
 import { resolveUploadUrl } from '../lib/mediaUrl'
 import type { MainStackParamList } from '../navigation/types'
+import { useSessionData } from '../context/SessionDataContext'
+import { CoachPlayerProfile } from './coachPlayer/CoachPlayerProfile'
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'PlayerProfile'>
 type Route = RouteProp<MainStackParamList, 'PlayerProfile'>
@@ -50,6 +52,15 @@ function videoUri(path: string): string {
 }
 
 export function PlayerProfileScreen() {
+  const { viewerIsCoach } = useSessionData()
+  const { userId } = useRoute<Route>().params
+  const { data: session } = authClient.useSession()
+  const viewerId = (session as { user?: { id?: string } } | null)?.user?.id ?? null
+  if (viewerIsCoach && viewerId !== userId) return <CoachPlayerProfile />
+  return <PublicPlayerProfile />
+}
+
+function PublicPlayerProfile() {
   const { t } = useTranslation()
   const navigation = useNavigation<Nav>()
   const route = useRoute<Route>()

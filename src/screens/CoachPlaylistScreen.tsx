@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useMemo, useState } from 'react'
+import React, { useCallback, useContext, useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -7,18 +7,20 @@ import {
   TouchableOpacity,
   Pressable,
   useWindowDimensions,
-  Alert,
   ActivityIndicator,
 } from 'react-native'
-import Svg, { Path } from 'react-native-svg'
 import { LinearGradient } from 'expo-linear-gradient'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
-import { Video, ResizeMode } from 'expo-av'
-import * as ImagePicker from 'expo-image-picker'
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
+import { Video, ResizeMode, type AVPlaybackStatus } from 'expo-av'
 import { ThemeContext } from '../context'
 import { LocalSvgAsset } from '../components/LocalSvgAsset'
-import { ProLibraryGradientFrame } from '../components/ProLibraryGradientFrame'
+import { DifficultyBar } from '../components/DifficultyBar'
+import { fetchCoachPlaylist, type CoachPlaylistVideo } from '../lib/coachPlaylistApi'
+import { resolveTechniqueVideoUrl } from '../lib/mediaUrl'
+import type { MyCoachTabStackParamList } from '../navigation/types'
+import { UI } from '../components/ui'
 import { useTranslation } from 'react-i18next'
 import { DOMAIN } from '../../constants'
 import { fetchCoachSubmissions, type CoachSubmission } from '../lib/coachSubmissionsApi'
@@ -30,76 +32,41 @@ const PLAY_ICON = require('../../assets/playlist/playicon.svg')
 const BIN_ICON = require('../../assets/playlist/binicon.svg')
 const BANNER_ICON = require('../../assets/playlist/bannericon.svg')
 const SEND_ICON = require('../../assets/playlist/sendicon.svg')
+const UPLOAD_ICON = require('../../assets/mystudents/upload.svg')
 
 const API_ROOT = DOMAIN.replace(/\/+$/, '')
 
 function videoUri(path: string): string {
-  if (path.startsWith('http')) return path
-  return `${API_ROOT}${path}`
+  return resolveTechniqueVideoUrl(path) ?? `${API_ROOT}${path}`
 }
 
 type PlaylistCardItem = {
-  reviewId: string
+  kind: 'review' | 'coach'
+  id: string
+  createdAt: string
   title: string
   subtitle: string
   score: number
   videoPath: string
 }
 
-const ARROW_W = 5
-const ARROW_H = 6
-const TRACK_H = 8
-const SCORE_LINE_H = 22
-/** Vertically center score text with the progress track (below arrow lane). */
-const SCORE_MARGIN_TOP = ARROW_H + 2 + (TRACK_H - SCORE_LINE_H) / 2
-
-function ProgressBarArrow() {
-  return (
-    <Svg width={ARROW_W} height={ARROW_H} viewBox="0 0 5 6" fill="none">
-      <Path
-        d="M2.5 6L0.039 0.693C0.144 0.363 0.5 0 0.501 0H4.001C4.358 0 4.6 0.363 4.463 0.693L2.5 6Z"
-        fill="#86A7D2"
-      />
-    </Svg>
-  )
-}
-
-function DifficultyBar({ value, scoreFont }: { value: number; scoreFont: string }) {
-  const pct = Math.max(0, Math.min(100, value))
-  return (
-    <View style={styles.diffBarWrap}>
-      <View style={styles.diffTrackRow}>
-        <View style={styles.diffTrackCol}>
-          <View style={styles.diffMarkerLane}>
-            <View style={[styles.diffMarker, { left: `${pct}%`, marginLeft: -ARROW_W / 2 }]}>
-              <ProgressBarArrow />
-            </View>
-          </View>
-          <View style={styles.diffTrack}>
-            <LinearGradient
-              colors={['#00E676', '#FFD54F', '#FF9100']}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={[styles.diffFill, { width: `${pct}%` }]}
-            />
-          </View>
-        </View>
-        <View style={styles.difficultyNumWrap}>
-          <Text
-            allowFontScaling={false}
-            style={[styles.difficultyNum, { fontFamily: scoreFont }]}
-          >
-            {value}
-          </Text>
-        </View>
-      </View>
-    </View>
-  )
+function coachVideoToCardItem(video: CoachPlaylistVideo, subtitle: string): PlaylistCardItem {
+  return {
+    kind: 'coach',
+    id: video.id,
+    createdAt: video.createdAt,
+    title: displayTrainShotTitle({ strokeLabel: video.shotLabel, strokePreset: video.strokePreset }),
+    subtitle,
+    score: video.difficulty,
+    videoPath: video.videoPath,
+  }
 }
 
 function submissionToCardItem(submission: CoachSubmission): PlaylistCardItem {
   return {
-    reviewId: submission.reviewId,
+    kind: 'review',
+    id: submission.reviewId,
+    createdAt: submission.createdAt,
     title: displayTrainShotTitle({ strokeLabel: submission.shotLabel }),
     subtitle: submission.studentName,
     score:
@@ -115,36 +82,72 @@ function PlaylistCard({
   cardWidth,
   fonts,
   scoreLabel,
-  onPressThumbnail,
+  playing,
+  playLabel,
+  pauseLabel,
+  onTogglePlay,
+  onFinished,
+  onOpen,
 }: {
   item: PlaylistCardItem
   cardWidth: number
   fonts: { semiBoldFont: string; mediumFont: string; regularFont: string }
   scoreLabel: string
-  onPressThumbnail: () => void
+  playing: boolean
+  playLabel: string
+  pauseLabel: string
+  onTogglePlay: () => void
+  onFinished: () => void
+  onOpen: () => void
 }) {
   const thumbH = Math.round(cardWidth * 1.04)
+  const videoRef = useRef<Video | null>(null)
+
+  const onStatus = (status: AVPlaybackStatus) => {
+    if (!status.isLoaded || !status.didJustFinish) return
+    onFinished()
+    void videoRef.current?.setPositionAsync(0).catch(() => undefined)
+  }
 
   return (
-    <View style={[styles.playlistCard, { width: cardWidth }]}>
-      <Pressable
-        onPress={onPressThumbnail}
-        style={[styles.thumbWrap, { height: thumbH }]}
-        accessibilityRole="button"
-        accessibilityLabel={item.title}
-      >
-        <Video
-          source={{ uri: videoUri(item.videoPath) }}
-          style={styles.thumbImg}
-          resizeMode={ResizeMode.COVER}
-          useNativeControls={false}
-          isLooping={false}
-          shouldPlay={false}
-        />
-        <View style={styles.playOverlay} pointerEvents="none">
-          <LocalSvgAsset assetModule={PLAY_ICON} width={44} height={54} />
+    <Pressable
+      style={[styles.playlistCard, { width: cardWidth }]}
+      onPress={onOpen}
+      accessibilityRole="button"
+      accessibilityLabel={item.title}
+    >
+      <View style={[styles.thumbWrap, { height: thumbH }]}>
+        <View style={styles.thumbImg} pointerEvents="none">
+          <Video
+            ref={videoRef}
+            source={{ uri: videoUri(item.videoPath) }}
+            style={styles.thumbImg}
+            resizeMode={ResizeMode.COVER}
+            useNativeControls={false}
+            isLooping={false}
+            shouldPlay={playing}
+            onPlaybackStatusUpdate={onStatus}
+            onError={onFinished}
+          />
         </View>
-      </Pressable>
+        <View style={[styles.playOverlay, playing && styles.playOverlayPlaying]} pointerEvents="box-none">
+          <Pressable
+            onPress={onTogglePlay}
+            style={styles.playHit}
+            accessibilityRole="button"
+            accessibilityLabel={playing ? pauseLabel : playLabel}
+          >
+            {playing ? (
+              <View style={styles.pauseIcon}>
+                <View style={styles.pauseBar} />
+                <View style={styles.pauseBar} />
+              </View>
+            ) : (
+              <LocalSvgAsset assetModule={PLAY_ICON} width={44} height={54} />
+            )}
+          </Pressable>
+        </View>
+      </View>
 
       <View style={styles.infoPanel}>
         <View style={styles.infoTopRow}>
@@ -164,30 +167,18 @@ function PlaylistCard({
               {item.subtitle}
             </Text>
           </View>
-          <View style={styles.actionRow}>
-            <TouchableOpacity hitSlop={8} activeOpacity={0.75} accessibilityLabel="Delete">
-              <LocalSvgAsset assetModule={BIN_ICON} width={24} height={24} />
-            </TouchableOpacity>
-            <TouchableOpacity hitSlop={8} activeOpacity={0.75} accessibilityLabel="Bookmark">
-              <LocalSvgAsset assetModule={BANNER_ICON} width={24} height={24} />
-            </TouchableOpacity>
-            <TouchableOpacity hitSlop={8} activeOpacity={0.75} accessibilityLabel="Send">
-              <LocalSvgAsset assetModule={SEND_ICON} width={24} height={24} />
-            </TouchableOpacity>
+          <View style={styles.actionRow} pointerEvents="none">
+            <LocalSvgAsset assetModule={BIN_ICON} width={24} height={24} />
+            <LocalSvgAsset assetModule={BANNER_ICON} width={24} height={24} />
+            <LocalSvgAsset assetModule={SEND_ICON} width={24} height={24} />
           </View>
         </View>
 
         <View style={styles.difficultySection}>
-          <DifficultyBar value={item.score} scoreFont={fonts.semiBoldFont} />
-          <Text
-            allowFontScaling={false}
-            style={[styles.difficultyLabel, { fontFamily: fonts.regularFont }]}
-          >
-            {scoreLabel}
-          </Text>
+          <DifficultyBar value={item.score} label={scoreLabel} />
         </View>
       </View>
-    </View>
+    </Pressable>
   )
 }
 
@@ -195,12 +186,14 @@ export function CoachPlaylistScreen() {
   const { t } = useTranslation()
   const { theme } = useContext(ThemeContext)
   const insets = useSafeAreaInsets()
-  const navigation = useNavigation()
+  const navigation = useNavigation<NativeStackNavigationProp<MyCoachTabStackParamList>>()
   const { width: winW } = useWindowDimensions()
   const setShellHeaderOverride = useSetShellHeaderOverride()
 
   const [submissions, setSubmissions] = useState<CoachSubmission[]>([])
+  const [coachVideos, setCoachVideos] = useState<CoachPlaylistVideo[]>([])
   const [loading, setLoading] = useState(true)
+  const [playingKey, setPlayingKey] = useState<string | null>(null)
 
   const horizontalPad = Math.max(20, insets.left, insets.right)
   const cardW = winW - horizontalPad * 2
@@ -215,15 +208,20 @@ export function CoachPlaylistScreen() {
   )
 
   const cardItems = useMemo(
-    () => submissions.map((s) => submissionToCardItem(s)),
-    [submissions]
+    () =>
+      [
+        ...coachVideos.map((v) => coachVideoToCardItem(v, t('playlist.yourVideo'))),
+        ...submissions.map((s) => submissionToCardItem(s)),
+      ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+    [coachVideos, submissions, t]
   )
 
   const loadSubmissions = useCallback(async () => {
     setLoading(true)
     try {
-      const rows = await fetchCoachSubmissions()
+      const [rows, own] = await Promise.all([fetchCoachSubmissions(), fetchCoachPlaylist()])
       setSubmissions(rows)
+      setCoachVideos(own)
     } finally {
       setLoading(false)
     }
@@ -232,6 +230,7 @@ export function CoachPlaylistScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadSubmissions()
+      return () => setPlayingKey(null)
     }, [loadSubmissions])
   )
 
@@ -253,29 +252,19 @@ export function CoachPlaylistScreen() {
     }, [navigation, setShellHeaderOverride, t])
   )
 
-  const openCoachReview = useCallback(
-    (reviewId: string) => {
+  const openCard = useCallback(
+    (item: PlaylistCardItem) => {
+      setPlayingKey(null)
       const stack = getMainStackNavigation(navigation as never)
-      stack?.navigate('CoachReviewEditor', { reviewId })
+      if (item.kind === 'coach') stack?.navigate('CoachPlaylistVideo', { videoId: item.id })
+      else stack?.navigate('CoachReviewEditor', { reviewId: item.id })
     },
     [navigation]
   )
 
-  const onUpload = useCallback(async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
-    if (!perm.granted) {
-      Alert.alert(t('commonAlerts.permissionNeeded'), t('coachFlow.permissionPhotos'))
-      return
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
-      quality: 1,
-    })
-    if (result.canceled || !result.assets?.[0]?.uri) return
-    Alert.alert(t('coachFlow.videoSelected'), t('coachFlow.videoSelectedBody'), [
-      { text: t('commonAlerts.ok') },
-    ])
-  }, [t])
+  const onUpload = useCallback(() => {
+    navigation.navigate('StudentShotCategory', { flow: 'coach-playlist' })
+  }, [navigation])
 
   return (
     <View style={styles.root}>
@@ -291,26 +280,34 @@ export function CoachPlaylistScreen() {
         <View style={styles.headerRow}>
           <Text
             allowFontScaling={false}
+            numberOfLines={2}
             style={[styles.pageTitle, { fontFamily: theme.semiBoldFont }]}
           >
             {t('playlist.title')}
           </Text>
-          <TouchableOpacity onPress={() => void onUpload()} activeOpacity={0.88}>
-            <ProLibraryGradientFrame
-              borderRadius={14}
-              innerBorderRadius={12}
-              strokeWidth={1.5}
-              gradientVariant="default"
-              innerShadow={false}
-              innerStyle={styles.uploadBtnInner}
+          <TouchableOpacity
+            onPress={onUpload}
+            activeOpacity={0.88}
+            accessibilityRole="button"
+            accessibilityLabel={t('studentProfile.uploadNewVideo')}
+          >
+            <LinearGradient
+              colors={[...UI.btnPrimaryGradient]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={styles.uploadBtn}
             >
+              <LocalSvgAsset assetModule={UPLOAD_ICON} width={16} height={16} />
               <Text
                 allowFontScaling={false}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
                 style={[styles.uploadBtnText, { fontFamily: theme.mediumFont }]}
               >
                 {t('studentProfile.uploadNewVideo')}
               </Text>
-            </ProLibraryGradientFrame>
+            </LinearGradient>
           </TouchableOpacity>
         </View>
 
@@ -319,16 +316,24 @@ export function CoachPlaylistScreen() {
             <ActivityIndicator size="small" color="#00B8FF" />
           </View>
         ) : (
-          cardItems.map((item) => (
-            <PlaylistCard
-              key={item.reviewId}
-              item={item}
-              cardWidth={cardW}
-              fonts={fonts}
-              scoreLabel={t('playlist.score')}
-              onPressThumbnail={() => openCoachReview(item.reviewId)}
-            />
-          ))
+          cardItems.map((item) => {
+            const key = `${item.kind}-${item.id}`
+            return (
+              <PlaylistCard
+                key={key}
+                item={item}
+                cardWidth={cardW}
+                fonts={fonts}
+                scoreLabel={t(item.kind === 'coach' ? 'playlist.difficulty' : 'playlist.score')}
+                playing={playingKey === key}
+                playLabel={t('coachReview.play')}
+                pauseLabel={t('coachReview.pause')}
+                onTogglePlay={() => setPlayingKey((cur) => (cur === key ? null : key))}
+                onFinished={() => setPlayingKey((cur) => (cur === key ? null : cur))}
+                onOpen={() => openCard(item)}
+              />
+            )
+          })
         )}
       </ScrollView>
     </View>
@@ -360,16 +365,22 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     lineHeight: 28,
   },
-  uploadBtnInner: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    backgroundColor: '#041641',
-    borderRadius: 12,
+  uploadBtn: {
+    width: 203,
+    height: 40,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    flexShrink: 0,
   },
   uploadBtnText: {
-    fontSize: 12,
-    color: '#00B8FF',
-    lineHeight: 16,
+    flexShrink: 1,
+    fontSize: 14,
+    color: UI.btnPrimaryText,
+    lineHeight: 17,
   },
   playlistCard: {
     marginBottom: 16,
@@ -391,6 +402,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.12)',
+  },
+  playOverlayPlaying: {
+    backgroundColor: 'transparent',
+  },
+  playHit: {
+    width: 120,
+    height: 120,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pauseIcon: {
+    flexDirection: 'row',
+    gap: 10,
+    opacity: 0.7,
+  },
+  pauseBar: {
+    width: 12,
+    height: 44,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
   },
   infoPanel: {
     backgroundColor: '#041641',
@@ -428,65 +459,5 @@ const styles = StyleSheet.create({
   difficultySection: {
     marginTop: 14,
     overflow: 'visible',
-  },
-  diffBarWrap: {
-    flex: 1,
-    position: 'relative',
-    overflow: 'visible',
-  },
-  diffTrackRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    overflow: 'visible',
-  },
-  diffTrackCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  diffMarkerLane: {
-    height: ARROW_H,
-    marginBottom: 2,
-    position: 'relative',
-  },
-  diffTrack: {
-    width: '100%',
-    height: TRACK_H,
-    borderRadius: 4,
-    backgroundColor: '#07256D',
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  diffFill: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    borderRadius: 4,
-  },
-  diffMarker: {
-    position: 'absolute',
-    bottom: 0,
-    width: ARROW_W,
-    alignItems: 'center',
-  },
-  difficultyNumWrap: {
-    minWidth: 28,
-    marginTop: SCORE_MARGIN_TOP,
-    zIndex: 2,
-    elevation: 2,
-    overflow: 'visible',
-  },
-  difficultyNum: {
-    fontSize: 18,
-    color: '#86A7D2',
-    lineHeight: SCORE_LINE_H,
-    textAlign: 'right',
-  },
-  difficultyLabel: {
-    marginTop: -5,
-    fontSize: 11,
-    color: '#86A7D2',
-    lineHeight: 14,
   },
 })

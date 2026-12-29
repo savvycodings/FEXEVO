@@ -29,6 +29,9 @@ import { AICoachCoachReviewBanner } from '../components/AICoachCoachReviewBanner
 import { authClient } from '../lib/auth-client'
 import { fetchStudentCoachReviews, type StudentCoachReviewRow } from '../lib/studentCoachReviewsApi'
 import { displayTrainShotTitle } from '../lib/trainShotDisplay'
+import { fetchReceivedCoachVideos, type ReceivedCoachVideo } from '../lib/coachPlaylistApi'
+import { DifficultyBar } from '../components/DifficultyBar'
+import { resolveTechniqueVideoUrl } from '../lib/mediaUrl'
 import { DOMAIN } from '../../constants'
 
 const BG = '#030A17'
@@ -215,6 +218,7 @@ function RevisionCard({
   const thumbW = Math.max(92, Math.round(cardWidth * 0.32))
   const hasScore = typeof item.score === 'number'
   const tone = deriveCommentTone(item.goodCommentCount, item.badCommentCount)
+  const pending = item.status !== 'completed' && item.status !== 'submitted' && item.commentCount <= 0
   const title = displayTrainShotTitle({ strokeLabel: item.title, strokeName: item.title })
 
   return (
@@ -249,9 +253,11 @@ function RevisionCard({
               {title}
             </Text>
             <View style={styles.commentsRow}>
-              <CommentIcon tone={tone ?? 'both'} />
+              {pending ? null : <CommentIcon tone={tone ?? 'both'} />}
               <Text allowFontScaling={false} style={[styles.commentsTxt, { fontFamily: fonts.regularFont }]}>
-                {t('studentProfile.comments', { count: item.commentCount })}
+                {pending
+                  ? t('coachReviewPage.notReviewedYet')
+                  : t('studentProfile.comments', { count: item.commentCount })}
               </Text>
             </View>
           </View>
@@ -285,6 +291,71 @@ function RevisionCard({
             </Text>
           </View>
         </View>
+      </View>
+      <View pointerEvents="none" style={styles.cardInset} />
+    </Pressable>
+  )
+}
+
+function CoachVideoCard({
+  item,
+  cardWidth,
+  fonts,
+  locale,
+  difficultyLabel,
+  newLabel,
+  onPress,
+}: {
+  item: ReceivedCoachVideo
+  cardWidth: number
+  fonts: { semiBoldFont: string; mediumFont: string; regularFont: string }
+  locale: string
+  difficultyLabel: string
+  newLabel: string
+  onPress: () => void
+}) {
+  const thumbW = Math.max(92, Math.round(cardWidth * 0.32))
+  const title = displayTrainShotTitle({ strokeLabel: item.shotLabel, strokeName: item.shotLabel })
+  return (
+    <Pressable
+      style={[styles.revisionCard, { width: cardWidth }]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
+    >
+      <View style={[styles.thumbCol, { width: thumbW, minHeight: UPLOAD_ROW_H }]}>
+        <Video
+          source={{ uri: resolveTechniqueVideoUrl(item.videoPath) ?? videoUri(item.videoPath) }}
+          style={styles.thumb}
+          resizeMode={ResizeMode.COVER}
+          useNativeControls={false}
+          isLooping={false}
+          shouldPlay={false}
+        />
+        <View style={styles.playOverlay} pointerEvents="none">
+          <LocalSvgAsset assetModule={PLAY_BUTTON_SVG} width={24} height={28} />
+        </View>
+      </View>
+      <View style={[styles.panel, { minHeight: UPLOAD_ROW_H }]}>
+        <View style={styles.topRow}>
+          <View style={styles.titleCol}>
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.title, { fontFamily: fonts.semiBoldFont }]}>
+              {title}
+            </Text>
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.coachName, { fontFamily: fonts.regularFont }]}>
+              {item.viewed ? item.coachName : `${newLabel} · ${item.coachName}`}
+            </Text>
+          </View>
+          <Text allowFontScaling={false} style={[styles.dateTxt, { fontFamily: fonts.regularFont }]}>
+            {formatReviewDate(item.createdAt, locale)}
+          </Text>
+        </View>
+        {item.difficulty != null ? (
+          <View style={styles.scoreSection}>
+            <DifficultyBar value={item.difficulty} label={difficultyLabel} />
+          </View>
+        ) : null}
       </View>
       <View pointerEvents="none" style={styles.cardInset} />
     </Pressable>
@@ -376,6 +447,7 @@ export function StudentCoachReviewsScreen() {
     }
   })
   const [reviews, setReviews] = useState<StudentCoachReviewRow[]>([])
+  const [coachVideos, setCoachVideos] = useState<ReceivedCoachVideo[]>([])
   const [loading, setLoading] = useState(true)
   const [sortKey, setSortKey] = useState<SortKey | null>(null)
   const [dateNewest, setDateNewest] = useState(true)
@@ -415,8 +487,13 @@ export function StudentCoachReviewsScreen() {
   const loadReviews = useCallback(async () => {
     setLoading(true)
     try {
-      const rows = await fetchStudentCoachReviews(route.params?.coachId || coach?.id)
-      if (rows.length > 0 || !PREVIEW_COACH_REVIEWS) {
+      const coachId = route.params?.coachId || coach?.id
+      const [rows, received] = await Promise.all([
+        fetchStudentCoachReviews(coachId),
+        fetchReceivedCoachVideos(coachId),
+      ])
+      setCoachVideos(received)
+      if (rows.length > 0 || received.length > 0 || !PREVIEW_COACH_REVIEWS) {
         setReviews(rows)
       } else {
         const videoPath = await fetchPreviewVideoPath()
@@ -540,6 +617,26 @@ export function StudentCoachReviewsScreen() {
               onSendVideoToCoachChange={() => {}}
               onPressCoach={onOpenCoach}
             />
+          </EntranceView>
+        ) : null}
+
+        {!loading && coachVideos.length > 0 ? (
+          <EntranceView index={2} replayKey={focusKey} style={[styles.coachVideos, { paddingHorizontal: horizontalPad }]}>
+            <Text allowFontScaling={false} style={[styles.revisionsTitle, styles.coachVideosTitle, { fontFamily: fonts.semiBoldFont }]}>
+              {t('coachReviewPage.fromYourCoach')}
+            </Text>
+            {coachVideos.map((item) => (
+              <CoachVideoCard
+                key={item.id}
+                item={item}
+                cardWidth={cardWidth}
+                fonts={fonts}
+                locale={i18n.language}
+                difficultyLabel={t('playlist.difficulty')}
+                newLabel={t('coachReviewPage.newVideo')}
+                onPress={() => getMainStackNavigation(navigation)?.navigate('StudentSentVideo', { sentVideoId: item.id })}
+              />
+            ))}
           </EntranceView>
         ) : null}
 
@@ -719,6 +816,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 17,
   },
+  coachVideos: { marginBottom: 14 },
+  coachVideosTitle: { marginBottom: 14 },
+  coachName: { color: MUTED, fontSize: 11, lineHeight: 13, marginTop: 4 },
   sortRow: {
     flexDirection: 'row',
     alignItems: 'center',
